@@ -40,6 +40,16 @@ pub fn alpha(units: &[&[usize]], values: &[f64], measurement: Measurement) -> Op
     a.is_finite().then_some(a)
 }
 
+/// Alpha with any difference between two of `categories` categories: 0 for the same, up to 1 for nothing in common.
+pub fn alpha_by(units: &[&[usize]], categories: usize, difference: impl Fn(usize, usize) -> f64) -> Option<f64> {
+    let pairable = || units.iter().filter(|u| u.len() >= 2);
+    let mut count = vec![0.0; categories];
+    pairable().flat_map(|u| u.iter()).for_each(|&c| count[c] += 1.0);
+    let (observed, expected) = by_pairs(pairable(), &count, difference);
+    let a = 1.0 - (count.iter().sum::<f64>() - 1.0) * observed / expected;
+    a.is_finite().then_some(a)
+}
+
 /// Observed and expected sums of squared differences between scores, over ordered pairs.
 fn squared<'a>(units: impl Iterator<Item = &'a &'a [usize]>, count: &[f64], score: &[f64], n: f64) -> (f64, f64) {
     let mut observed = 0.0;

@@ -2,12 +2,14 @@
 //!
 //! [`read`] turns a file into a [`Table`] of text cells, [`suggest`] guesses which columns are which, and [`request`]
 //! turns the table into a [`Request`] once the user has settled the [`Mapping`]. [`resolved`] puts the team's agreed codes beside the originals.
+//! An export of coded segments from PrismQDA is recognized by its columns.
 
 mod mapping;
+mod prismqda;
 mod resolved;
 mod table;
 
-pub use mapping::{categories, request, suggest, Layout, Mapping};
+pub use mapping::{categories, coders, request, suggest, Layout, Mapping, Several};
 pub use resolved::{resolutions, resolved, Resolution, AGREED, REASON};
 pub use table::{read, to_csv, Table};
 

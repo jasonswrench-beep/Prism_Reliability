@@ -7,17 +7,18 @@ import { Plan } from './Plan';
 import { Results } from './Results';
 import { columnsFrom, rolesOf } from './roles';
 import { Setup, type Choices } from './Setup';
-import type { Mapping, Opened, Outcome, Resolution } from './types';
+import type { Found, Mapping, Opened, Outcome, Resolution } from './types';
 import { leading, sharesIn } from './words';
 
 const DEFAULTS = { confidence: 0.95, replications: 10000, seed: 20261226, high_agreement: 0.8, low_coefficient: 0.6 };
 
 /** The choices as the program needs them, or what is still to be chosen. */
 function mappingFrom(c: Choices, file: Opened): Mapping | string {
-  const columns = file.kind === 'table' ? columnsFrom(c.roles, c.shape) : { layout: { kind: 'matrix' as const, coders: [] }, unit: null, text: null, agreed: null, reason: null };
+  const columns = file.kind === 'table' ? columnsFrom(c.roles, c.shape, c.overlapping) : { layout: { kind: 'matrix' as const, coders: [] }, unit: null, text: null, agreed: null, reason: null };
   if (typeof columns === 'string') return columns;
   const missing = c.missing.split(',').map((m) => m.trim()).filter(Boolean);
-  return { ...columns, missing, measurement: c.level, categories: c.level === 'ordinal' || c.level === 'nominal' ? c.categories : null, settings: c.settings };
+  const several = c.level === 'nominal' ? c.several : null;
+  return { ...columns, several, leave_out: c.leaveOut, missing, measurement: c.level, categories: !several && (c.level === 'ordinal' || c.level === 'nominal') ? c.categories : null, settings: c.settings };
 }
 
 export function App() {
@@ -48,11 +49,11 @@ export function App() {
       setUnsaved(false);
       setSaved('');
       setView('agreement');
-      const common = { described: true, lead: 'krippendorff_alpha' as const };
+      const common = { described: true, lead: 'krippendorff_alpha' as const, coders: [] };
       setChoices(
         f.kind === 'table'
-          ? { ...common, shape: f.suggestion.layout.kind, roles: rolesOf(f.suggestion, f.columns.length), missing: f.suggestion.missing.join(', '), level: f.suggestion.measurement, categories: null, settings: f.suggestion.settings }
-          : { ...common, shape: 'matrix', roles: [], missing: '', level: f.measurement, categories: f.categories, settings: { ...DEFAULTS, ...f.settings } },
+          ? { ...common, overlapping: f.suggestion.layout.kind === 'prism_qda' && f.suggestion.layout.overlapping, several: f.suggestion.several, leaveOut: f.suggestion.leave_out, shape: f.suggestion.layout.kind, roles: rolesOf(f.suggestion, f.columns.length), missing: f.suggestion.missing.join(', '), level: f.suggestion.measurement, categories: null, settings: f.suggestion.settings }
+          : { ...common, overlapping: false, several: f.several || f.code ? { separator: '', code: f.code } : null, leaveOut: [], shape: 'matrix', roles: [], missing: '', level: f.measurement, categories: f.categories, settings: { ...DEFAULTS, ...f.settings } },
       );
     } catch (e) {
       setError(String(e));
@@ -101,7 +102,7 @@ export function App() {
     try {
       const result = await invoke<Outcome>('run', { ask: { mapping } });
       setOutcome({ result, from: key });
-      const options = leading(result.report.measurement, result.report.coders.length);
+      const options = leading(result.report.measurement, result.report.coders.length, result.report.several);
       setChoices((c) => c && { ...c, lead: options.includes(c.lead) ? c.lead : options[0] });
       requestAnimationFrame(() => heading.current?.focus());
     } catch (e) {
@@ -133,14 +134,24 @@ export function App() {
     }
   };
 
-  // The categories, to put in order for an ordinal scale and to add unused ones to. Asked for again when the columns or missing codes change.
-  const scaleKey = (choices?.level === 'ordinal' || choices?.level === 'nominal') && mapping && typeof mapping !== 'string' ? JSON.stringify([mapping.layout, mapping.missing]) : null;
+  // The coders, and the categories to put in order for an ordinal scale, add unused ones to or pick one from. Asked for
+  // again when a choice that can change them does.
+  const scaleKey =
+    mapping && typeof mapping !== 'string'
+      ? JSON.stringify([mapping.layout, mapping.unit, mapping.missing, mapping.leave_out, mapping.several?.separator, choices?.level === 'ordinal' || choices?.level === 'nominal'])
+      : null;
   useEffect(() => {
     if (!scaleKey || !mapping || typeof mapping === 'string') return;
     let current = true;
-    invoke<string[]>('found_categories', { ask: { mapping } })
-      .then((found) => {
+    const categorical = mapping.measurement === 'nominal' || mapping.measurement === 'ordinal';
+    invoke<Found>('found', { ask: { mapping } })
+      .then(({ categories: result, coders }) => {
         if (!current) return;
+        setChoices((c) => c && { ...c, coders });
+        if (!categorical) return;
+        setError('Err' in result ? result.Err : null);
+        if ('Err' in result) return;
+        const found = result.Ok;
         // An order already set is kept, with new categories at the end. One that was in the data and no longer is goes,
         // such as a code now marked as missing; one the user added stays.
         setChoices((c) => {

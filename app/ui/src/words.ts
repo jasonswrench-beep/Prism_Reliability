@@ -38,6 +38,22 @@ export const COEFFICIENTS: Record<Coefficient, { name: string; about: string }> 
     name: "Krippendorff's alpha",
     about: 'Agreement beyond chance for any number of coders and any level of measurement. It uses every unit with at least two ratings, so missing ratings are allowed.',
   },
+  alpha_masi: {
+    name: "Krippendorff's alpha for sets (MASI)",
+    about: 'Agreement beyond chance when a unit can carry several codes. Sets that share codes get partial credit, and more when one set holds all of the other.',
+  },
+  alpha_jaccard: {
+    name: "Krippendorff's alpha for sets (Jaccard)",
+    about: 'Agreement beyond chance when a unit can carry several codes. Credit is the share of the codes in either set that are in both.',
+  },
+  pearson: {
+    name: "Pearson's correlation",
+    about: 'Association, not agreement. It stays high when one coder rates every unit higher than the other, so report it only beside another coefficient.',
+  },
+  spearman: {
+    name: "Spearman's correlation",
+    about: 'Association between the order the two coders put the units in. It is not agreement, so report it only beside another coefficient.',
+  },
   gwet_ac1: {
     name: "Gwet's AC1",
     about: 'Agreement beyond chance for any number of coders. It holds steady when one category covers most units, where kappa and alpha can drop sharply. It counts every category listed in the setup, used or not.',
@@ -82,7 +98,8 @@ const isIcc = (c: Coefficient) => c.startsWith('icc');
 export const reported = (v: Value): Interval | null => (isIcc(v.coefficient) ? (v.formula ?? v.bootstrap) : v.bootstrap);
 
 /** The coefficients that can lead a write-up, for a level and number of coders. The first is the default. */
-export function leading(level: Measurement, coders: number): Coefficient[] {
+export function leading(level: Measurement, coders: number, several = false): Coefficient[] {
+  if (several) return ['alpha_masi', 'alpha_jaccard'];
   const two = coders === 2;
   if (level === 'nominal') return two ? ['krippendorff_alpha', 'cohen_kappa', 'scott_pi', 'gwet_ac1'] : ['krippendorff_alpha', 'fleiss_kappa', 'gwet_ac1'];
   if (level === 'ordinal') return ['krippendorff_alpha', ...(two ? (['kappa_linear', 'kappa_quadratic'] as const) : []), 'gwet_ac2_linear', 'gwet_ac2_quadratic'];
@@ -125,8 +142,10 @@ export function sharesFrom(typed: string): number[] | null {
   return parts.length > 0 && parts.every(Number.isFinite) ? parts.map((x) => x / 100) : null;
 }
 
-/** Each category's share of the ratings, as percentages to put in the planner. Unused categories are left out. */
+/** Each category's share of the ratings, as percentages to put in the planner. Unused categories are left out. Codes that
+ * can share a unit have no such shares. */
 export function sharesIn(r: Report): string | null {
+  if (r.several || r.code) return null;
   const used = r.by_category.map((c) => c.ratings).filter((n) => n > 0);
   const all = used.reduce((a, b) => a + b, 0);
   return used.length > 1 ? used.map((n) => String(Math.round((n / all) * 1000) / 10)).join(', ') : null;
@@ -145,3 +164,7 @@ export function explainWarning(r: Report): string | null {
   );
   return `Percent agreement is ${percent(w.percent_agreement)}, but ${list} ${names.length > 1 ? 'are' : 'is'} low. ${causes.join(' ')}`;
 }
+
+/** The codes typed for a unit that nobody used, which may be misspelled. */
+export const unknown = (typed: string, codes: string[]): string[] =>
+  typed.split(';').map((c) => c.trim()).filter((c) => c && c !== 'No code' && !codes.includes(c));

@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use prism_reliability_core::{analyze, Request, Settings};
+use prism_reliability_core::{analyze, Rating, Request, Settings};
 use serde::{Deserialize, Serialize};
 
 use crate::{Layout, Mapping, Table};
@@ -33,6 +33,13 @@ pub fn resolutions(t: &Table, m: &Mapping) -> Vec<Resolution> {
 /// Units where every rating is the same have that rating as their agreed code; units with fewer than two ratings have
 /// none.
 pub fn resolved(source: Option<(&Table, &Mapping)>, r: &Request, decided: &HashMap<usize, Resolution>) -> Result<Table, String> {
+    if r.code.is_some() {
+        return Err("Agreed codes are saved for whole units. Compare the codes as a set first.".into());
+    }
+    let sets = || r.units.iter().flat_map(|u| u.ratings.iter().flatten()).filter(|x| matches!(x, Rating::Set(_)));
+    if let Some(c) = sets().flat_map(Rating::codes).find(|c| c.contains(';')) {
+        return Err(format!("The code \"{c}\" has a semicolon in its name, which the saved file uses between codes. Rename it first."));
+    }
     let report = analyze(&Request { settings: Settings { replications: 0, ..r.settings.clone() }, ..r.clone() })?;
     let differ: HashSet<usize> = report.disagreements.iter().map(|d| d.unit).collect();
     let held = source.map(|(t, m)| resolutions(t, m)).unwrap_or_default();

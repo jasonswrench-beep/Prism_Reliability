@@ -1,0 +1,107 @@
+{
+  "several": {
+    "by_code": [
+      {
+        "below_target": true,
+        "code_id": 1,
+        "detail": {
+          "agreement": {
+            "brennan_prediger": 0.2432432432432432,
+            "coders": 2,
+            "cohen_kappa": 0.24489795918367338,
+            "fleiss_kappa": 0.24269005847953215,
+            "fleiss_units": 37,
+            "gwet_ac1": 0.24513041720024267,
+            "krippendorff_alpha": 0.2529239766081871,
+            "percent_agreement": 0.6216216216216216,
+            "scott_pi": 0.2413466097676624,
+            "units": 40,
+            "units_compared": 37
+          },
+          "bias_index": 0.05405405405405406,
+          "both": 12,
+          "first_only": 6,
+          "neither": 11,
+          "overlap": 0.46153846153846156,
+          "pabak": 0.2432432432432432,
+          "prevalence_index": 0.02702702702702703,
+          "second_only": 8
+        },
+        "name": "Cost"
+      },
+      {
+        "below_target": true,
+        "code_id": 2,
+        "detail": {
+          "agreement": {
+            "brennan_prediger": 0.5135135135135136,
+            "coders": 2,
+            "cohen_kappa": 0.4755905511811025,
+            "fleiss_kappa": 0.47517730496453914,
+            "fleiss_units": 37,
+            "gwet_ac1": 0.5369551586089362,
+            "krippendorff_alpha": 0.4822695035460993,
+            "percent_agreement": 0.7567567567567568,
+            "scott_pi": 0.48757183780225255,
+            "units": 40,
+            "units_compared": 37
+          },
+          "bias_index": 0.02702702702702703,
+          "both": 9,
+          "first_only": 5,
+          "neither": 19,
+          "overlap": 0.5,
+          "pabak": 0.5135135135135136,
+          "prevalence_index": 0.2702702702702703,
+          "second_only": 4
+        },
+        "name": "Support"
+      },
+      {
+        "below_target": true,
+        "code_id": 3,
+        "detail": {
+          "agreement": {
+            "brennan_prediger": 0.5135135135135136,
+            "coders": 2,
+            "cohen_kappa": 0.5110132158590309,
+            "fleiss_kappa": 0.5077605321507761,
+            "fleiss_units": 37,
+            "gwet_ac1": 0.5209979209979211,
+            "krippendorff_alpha": 0.5144124168514412,
+            "percent_agreement": 0.7567567567567568,
+            "scott_pi": 0.5057915057915059,
+            "units": 40,
+            "units_compared": 37
+          },
+          "bias_index": 0.08108108108108109,
+          "both": 12,
+          "first_only": 3,
+          "neither": 16,
+          "overlap": 0.5714285714285714,
+          "pabak": 0.5135135135135136,
+          "prevalence_index": 0.10810810810810811,
+          "second_only": 6
+        },
+        "name": "Access"
+      }
+    ],
+    "overall": null
+  },
+  "single": {
+    "by_code": [],
+    "overall": {
+      "brennan_prediger": 0.5714285714285714,
+      "coders": 2,
+      "cohen_kappa": 0.5646766169154229,
+      "fleiss_kappa": 0.5572422517394054,
+      "fleiss_units": 35,
+      "gwet_ac1": 0.5744539379633632,
+      "krippendorff_alpha": 0.5635673624288424,
+      "percent_agreement": 0.7142857142857143,
+      "scott_pi": 0.5652469261599076,
+      "units": 40,
+      "units_compared": 35
+    }
+  }
+}

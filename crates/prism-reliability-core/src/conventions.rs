@@ -71,12 +71,13 @@ pub fn koo_li() -> Convention {
     )
 }
 
-/// The convention shown unless the user chooses another. None for percent agreement, which has no convention here.
+/// The convention shown unless the user chooses another. None for percent agreement and the correlations, which have no
+/// convention here.
 pub fn default_for(c: crate::Coefficient) -> Option<Convention> {
     use crate::Coefficient::*;
     match c {
-        PercentAgreement => None,
-        KrippendorffAlpha => Some(krippendorff()),
+        PercentAgreement | Pearson | Spearman => None,
+        KrippendorffAlpha | AlphaMasi | AlphaJaccard => Some(krippendorff()),
         CohenKappa | KappaLinear | KappaQuadratic | ScottPi | FleissKappa | GwetAc1 | GwetAc2Linear | GwetAc2Quadratic => Some(landis_koch()),
         Icc11 | Icc21 | Icc31 | Icc1k | Icc2k | Icc3k => Some(koo_li()),
     }

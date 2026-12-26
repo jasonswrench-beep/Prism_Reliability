@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assign, columnsFrom, rolesOf } from './roles';
 import type { Mapping, Pair, Report } from './types';
-import { commonest, explainWarning, leading, num, percent, sharesFrom, sharesIn, weakest } from './words';
+import { commonest, explainWarning, leading, num, percent, sharesFrom, sharesIn, unknown, weakest } from './words';
 
 const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null } as Mapping;
 
@@ -55,4 +55,11 @@ test('shares go from the data to the planner and back', () => {
   assert.equal(sharesFrom('60, x'), null);
   assert.equal(weakest(r)!.category, 1);
   assert.equal(weakest({ by_category: [{ alpha: 0.4 }, { alpha: 0.4 }] } as Report), null);
+});
+
+test('several codes on a unit', () => {
+  assert.deepEqual(leading('nominal', 2, true), ['alpha_masi', 'alpha_jaccard']);
+  assert.deepEqual(unknown('Cost; Acess;', ['Access', 'Cost']), ['Acess']);
+  assert.equal(sharesIn({ several: true, by_category: [{ ratings: 3 }, { ratings: 4 }] } as Report), null);
+  assert.deepEqual(columnsFrom([], 'prism_qda', true), { layout: { kind: 'prism_qda', overlapping: true }, unit: null, text: null, agreed: null, reason: null });
 });

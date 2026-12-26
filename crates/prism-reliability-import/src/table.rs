@@ -27,11 +27,18 @@ pub fn read(name: &str, bytes: &[u8], sheet: Option<&str>) -> Result<Table, Stri
     }
     let ending = name.rsplit_once('.').map(|(_, e)| e.to_lowercase()).unwrap_or_default();
     match ending.as_str() {
-        "csv" | "tsv" | "txt" => text(bytes, ending == "tsv"),
-        "xlsx" | "xlsm" => workbook(bytes, sheet),
+        "csv" | "tsv" | "txt" => text(bytes, ending == "tsv").map(noted),
+        "xlsx" | "xlsm" => workbook(bytes, sheet).map(noted),
         "xls" => Err("This is an older Excel file (.xls). Open it in Excel, save it as .xlsx, and open that.".into()),
         _ => Err("Prism Reliability opens .csv, .tsv, .txt and .xlsx files.".into()),
     }
+}
+
+fn noted(mut t: Table) -> Table {
+    if crate::prismqda::is_export(&t) {
+        t.notes.extend(crate::prismqda::notes(&t));
+    }
+    t
 }
 
 /// The table as a CSV file that Excel also reads as UTF-8.

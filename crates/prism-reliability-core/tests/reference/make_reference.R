@@ -1,8 +1,10 @@
 # Writes the reference values the Rust tests compare against. Output only: no code from these packages is used in
-# Prism Reliability. Run it from this folder once under an R with irr and irrCAC, and once under an R with vcd:
+# Prism Reliability. Run it from this folder once under an R with irr and irrCAC, and once under an R with vcd. The
+# third part needs irrCAC again:
 #
 #   Rscript make_reference.R irr      (irr 0.85, irrCAC 1.4, jsonlite; also makes the data, cases.json)
 #   Rscript make_reference.R vcd      (vcd 1.4-14, psych, jsonlite; reads cases.json and irr.json)
+#   Rscript make_reference.R more     (irrCAC, jsonlite; reads cases.json; makes sets.json and more.json)
 #
 # Every resample draw uses a fixed seed. The bootstrap takes a few minutes.
 suppressPackageStartupMessages(library(jsonlite))
@@ -106,6 +108,50 @@ if (part == "irr") {
   save_json(list(versions = list(R = R.version.string, irr = as.character(packageVersion("irr")), irrCAC = as.character(packageVersion("irrCAC"))),
     cases = lapply(cases, function(x) list(name = x$name, estimates = estimates(x), icc = if (x$categories == 0) iccs(x$ratings) else NULL,
       by_category = if (x$categories > 0) by_category(x) else NULL, bootstrap = if (x$boot) boot(x) else NULL))), "irr.json")
+} else if (part == "more") {
+  suppressPackageStartupMessages(library(irrCAC))
+  ci <- function(v) { q <- unname(quantile(v, c(.025, .975), na.rm = TRUE)); list(low = q[1], high = q[2], sd = sd(v, na.rm = TRUE)) }
+  # Correlations between two coders.
+  correlations <- list()
+  for (x in fromJSON("cases.json", simplifyDataFrame = FALSE)) if (ncol(x$ratings) == 2 && x$level != "nominal") {
+    m <- x$ratings; r <- list(name = x$name, spearman = cor(m[, 1], m[, 2], method = "spearman"))
+    if (x$level != "ordinal") { p <- cor.test(m[, 1], m[, 2]); r$pearson <- unname(p$estimate); r$low <- p$conf.int[1]; r$high <- p$conf.int[2] }
+    if (nrow(m) >= 50) {
+      set.seed(99)
+      draws <- replicate(10000, { b <- m[sample(nrow(m), nrow(m), TRUE), ]; c(cor(b[, 1], b[, 2], method = "spearman"), cor(b[, 1], b[, 2])) })
+      r$boot_spearman <- ci(draws[1, ]); if (x$level != "ordinal") r$boot_pearson <- ci(draws[2, ])
+    }
+    correlations[[length(correlations) + 1]] <- r
+  }
+  # Units that carry several of k codes. Each rating is a string of the codes given, "" for none and NA for no rating.
+  # Each different set is a category, and alpha uses one minus the distance between two sets as its weight.
+  coded <- function(n, coders, k, more, slip, gone, none = FALSE) {
+    truth <- matrix(runif(n * k) < more, n); truth[cbind(1:n, sample(k, n, TRUE))] <- TRUE
+    sapply(seq_len(coders), function(j) apply(xor(truth, matrix(runif(n * k) < slip, n)), 1, function(s) {
+      if (runif(1) < gone || (!none && !any(s))) NA else paste(letters[which(s)], collapse = "") }))
+  }
+  parts <- function(s) strsplit(s, "")[[1]]
+  jaccard <- function(a, b) if (length(union(a, b)) == 0) 0 else 1 - length(intersect(a, b)) / length(union(a, b))
+  masi <- function(a, b) 1 - (1 - jaccard(a, b)) * (if (setequal(a, b)) 1 else if (all(a %in% b) || all(b %in% a)) 2 / 3 else 1 / 3)
+  alpha <- function(m, distance) {
+    sets <- sort(unique(m[!is.na(m)])); w <- 1 - outer(seq_along(sets), seq_along(sets), Vectorize(function(i, j) distance(parts(sets[i]), parts(sets[j]))))
+    function(rows) {
+      b <- matrix(match(m[rows, ], sets), ncol = ncol(m)); used <- sort(unique(b[!is.na(b)]))
+      e <- krippen.alpha.raw(matrix(match(b, used), ncol = ncol(m)), weights = w[used, used])$est; (e$pa - e$pe) / (1 - e$pe)
+    }
+  }
+  set.seed(2718)
+  sets <- list(list(name = "two coders", boot = TRUE, ratings = coded(60, 2, 4, .25, .1, 0)), list(name = "three coders, missing", boot = TRUE, ratings = coded(50, 3, 5, .2, .08, .2)),
+    list(name = "two coders, small", boot = FALSE, ratings = coded(8, 2, 3, .3, .2, 0)), list(name = "three coders, some units with no code", boot = FALSE, ratings = coded(40, 3, 4, .1, .15, .1, TRUE)))
+  save_json(sets, "sets.json")
+  results <- lapply(sets, function(x) {
+    m <- x$ratings; all <- seq_len(nrow(m)); by <- list(alpha_masi = alpha(m, masi), alpha_jaccard = alpha(m, jaccard))
+    codes <- sort(unique(unlist(lapply(m[!is.na(m)], parts)))); same <- function(a, b) as.numeric(!setequal(a, b))
+    one <- lapply(codes, function(k) { p <- matrix(ifelse(is.na(m), NA, ifelse(grepl(k, m), "x", "y")), ncol = ncol(m)); alpha(p, same)(all) })
+    boot <- if (x$boot) { set.seed(99); draws <- replicate(2000, { b <- sample(nrow(m), nrow(m), TRUE); sapply(by, function(f) f(b)) }); list(alpha_masi = ci(draws[1, ]), alpha_jaccard = ci(draws[2, ])) }
+    list(name = x$name, estimates = lapply(by, function(f) f(all)), codes = codes, alphas = one, boot = boot)
+  })
+  save_json(list(versions = list(R = R.version.string, irrCAC = as.character(packageVersion("irrCAC"))), correlations = correlations, sets = results), "more.json")
 } else {
   suppressPackageStartupMessages({ library(vcd); library(psych) })
   cases_all <- fromJSON("cases.json", simplifyDataFrame = FALSE)

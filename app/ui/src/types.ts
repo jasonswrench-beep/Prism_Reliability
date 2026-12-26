@@ -2,9 +2,16 @@
 
 export type Measurement = 'nominal' | 'ordinal' | 'interval' | 'ratio';
 export type Coefficient = 'percent_agreement' | 'cohen_kappa' | 'kappa_linear' | 'kappa_quadratic' | 'scott_pi' | 'fleiss_kappa'
-  | 'krippendorff_alpha' | 'gwet_ac1' | 'gwet_ac2_linear' | 'gwet_ac2_quadratic' | 'icc11' | 'icc21' | 'icc31' | 'icc1k' | 'icc2k' | 'icc3k';
+  | 'krippendorff_alpha' | 'gwet_ac1' | 'gwet_ac2_linear' | 'gwet_ac2_quadratic' | 'icc11' | 'icc21' | 'icc31' | 'icc1k' | 'icc2k' | 'icc3k'
+  | 'alpha_masi' | 'alpha_jaccard' | 'pearson' | 'spearman';
 
-export type Layout = { kind: 'matrix'; coders: number[] } | { kind: 'long'; coder: number; rating: number };
+export type Layout = { kind: 'matrix'; coders: number[] } | { kind: 'long'; coder: number; rating: number } | { kind: 'prism_qda'; overlapping: boolean };
+
+/** Set when a unit can carry several codes. Without a code, all of a unit's codes are compared as a set. */
+export interface Several {
+  separator: string;
+  code: string | null;
+}
 
 export interface Settings {
   confidence: number;
@@ -20,6 +27,8 @@ export interface Mapping {
   text: number | null;
   agreed: number | null;
   reason: number | null;
+  several: Several | null;
+  leave_out: string[];
   missing: string[];
   measurement: Measurement;
   categories: string[] | null;
@@ -47,6 +56,8 @@ export interface OpenedRequest {
   coders: string[];
   units: number;
   categories: string[] | null;
+  several: boolean;
+  code: string | null;
   settings: Settings;
 }
 
@@ -64,7 +75,7 @@ export interface Value {
   units: number;
   bootstrap: Interval | null;
   undefined_resamples: number;
-  /** From the asymptotic standard error for a kappa, or the F distribution for an intraclass correlation. */
+  /** From the asymptotic standard error for a kappa, or the F distribution for an intraclass correlation, or Fisher's z for Pearson's. */
   formula: Interval | null;
   standard_error: number | null;
 }
@@ -74,7 +85,7 @@ export interface Pair {
   second: number;
   units: number;
   percent_agreement: number | null;
-  kappas: { coefficient: Coefficient; value: number | null }[];
+  values: { coefficient: Coefficient; value: number | null }[];
   confusion: number[][];
 }
 
@@ -83,6 +94,12 @@ export interface Report {
   measurement: Measurement;
   coders: string[];
   categories: string[];
+  /** The codes in `by_category`: the categories, except where units carry several codes. */
+  codes: string[];
+  /** Each category is a set of codes. */
+  several: boolean;
+  /** The one code this report is about, when codes are taken one at a time. */
+  code: string | null;
   units: number;
   units_compared: number;
   values: Value[];
@@ -99,7 +116,13 @@ export interface Report {
   };
 }
 
-type Result = { Ok: string } | { Err: string };
+type Result<T = string> = { Ok: T } | { Err: string };
+
+export interface Found {
+  categories: Result<string[]>;
+  /** Every coder that rows name, those left out included. Empty where each coder has a column. */
+  coders: string[];
+}
 
 /** The code a team agreed on for a unit, and why. Empty where nothing was entered. */
 export interface Resolution {

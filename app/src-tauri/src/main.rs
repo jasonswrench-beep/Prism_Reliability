@@ -34,7 +34,7 @@ const PREVIEW_ROWS: usize = 8;
 #[serde(rename_all = "snake_case", tag = "kind")]
 enum Opened {
     Table { name: String, path: String, sheet: Option<String>, sheets: Vec<String>, columns: Vec<String>, rows: usize, preview: Vec<Vec<String>>, notes: Vec<String>, suggestion: Mapping },
-    Request { name: String, sent_by: Option<String>, measurement: Measurement, coders: Vec<String>, units: usize, categories: Option<Vec<String>>, settings: Settings },
+    Request { name: String, sent_by: Option<String>, measurement: Measurement, coders: Vec<String>, units: usize, categories: Option<Vec<String>>, several: bool, code: Option<String>, settings: Settings },
 }
 
 /// What the window asks to have computed. `mapping` is used for a table; a request brings its own columns, and only the
@@ -51,6 +51,13 @@ struct Outcome {
     units: Vec<UnitWords>,
     conventions: Vec<Described>,
     paragraphs: Vec<Paragraph>,
+}
+
+/// What the data holds when read as the window asks. The coders are listed even when the rest cannot be read yet.
+#[derive(Serialize)]
+struct Found {
+    categories: Result<Vec<String>, String>,
+    coders: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -93,7 +100,7 @@ fn open(path: &str, sheet: Option<&str>) -> Result<(Opened, Open), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("\"{name}\" could not be opened. ({e})"))?;
     if name.to_lowercase().ends_with(".json") {
         let r: Request = serde_json::from_slice(&bytes).map_err(|e| format!("\"{name}\" is not coded data that Prism Reliability can read. ({e})"))?;
-        let opened = Opened::Request { name, sent_by: r.sent_by.clone(), measurement: r.measurement, coders: r.coders.clone(), units: r.units.len(), categories: r.categories.clone(), settings: r.settings.clone() };
+        let opened = Opened::Request { name, sent_by: r.sent_by.clone(), measurement: r.measurement, coders: r.coders.clone(), units: r.units.len(), categories: r.categories.clone(), several: core::has_sets(&r), code: r.code.clone(), settings: r.settings.clone() };
         return Ok((opened, Open::Request(r)));
     }
     let t = import::read(&name, &bytes, sheet)?;
@@ -114,7 +121,7 @@ fn open(path: &str, sheet: Option<&str>) -> Result<(Opened, Open), String> {
 fn request(open: Option<&Open>, m: &Mapping) -> Result<Request, String> {
     match open.ok_or("Open a data file first.")? {
         Open::Table(t) => import::request(t, m),
-        Open::Request(r) => Ok(Request { measurement: m.measurement, categories: m.categories.clone().or_else(|| r.categories.clone()), settings: m.settings.clone(), ..r.clone() }),
+        Open::Request(r) => Ok(Request { measurement: m.measurement, categories: m.categories.clone().or_else(|| r.categories.clone()), code: m.several.as_ref().and_then(|s| s.code.clone()), settings: m.settings.clone(), ..r.clone() }),
     }
 }
 
@@ -127,7 +134,7 @@ fn compute(r: &Request, held: &[Resolution]) -> Result<Outcome, String> {
         if let Some((c, band)) = c.as_ref().zip(v.value).and_then(|(c, x)| Some((c, c.describe(x)?))) {
             described.push(Described { coefficient: v.coefficient, label: band.label.clone(), cite: c.cite.clone(), citation: c.citation.clone() });
         }
-        if v.coefficient != Coefficient::PercentAgreement {
+        if v.coefficient.can_lead() {
             let write = |c| apa::paragraph(&report, &r.settings, v.coefficient, c);
             paragraphs.push(Paragraph { coefficient: v.coefficient, plain: write(None), described: write(c.as_ref()) });
         }
@@ -155,10 +162,10 @@ fn started_with() -> Option<String> {
 }
 
 #[tauri::command(async)]
-fn found_categories(ask: Ask, app: State<'_, App>) -> Result<Vec<String>, String> {
+fn found(ask: Ask, app: State<'_, App>) -> Result<Found, String> {
     match held(&app.open).as_ref().ok_or("Open a data file first.")? {
-        Open::Table(t) => import::categories(t, &ask.mapping),
-        Open::Request(r) => Ok(core::categories(r)),
+        Open::Table(t) => Ok(Found { categories: import::categories(t, &ask.mapping), coders: import::coders(t, &ask.mapping) }),
+        Open::Request(r) => Ok(Found { categories: Ok(core::categories(r)), coders: Vec::new() }),
     }
 }
 
@@ -227,7 +234,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![open_file, started_with, found_categories, run, save_resolved, units_needed, open_list, save_sample])
+        .invoke_handler(tauri::generate_handler![open_file, started_with, found, run, save_resolved, units_needed, open_list, save_sample])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }

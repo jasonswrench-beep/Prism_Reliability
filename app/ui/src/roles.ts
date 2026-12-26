@@ -5,7 +5,7 @@ import type { Layout, Mapping } from './types';
 export type Role = 'none' | 'unit' | 'text' | 'ratings' | 'coder' | 'agreed' | 'reason';
 export type Shape = Layout['kind'];
 
-export const ROLES: Record<Shape, { role: Role; name: string }[]> = {
+export const ROLES: Record<Exclude<Shape, 'prism_qda'>, { role: Role; name: string }[]> = {
   matrix: [
     { role: 'ratings', name: "Coder ratings" },
     { role: 'unit', name: 'Unit name' },
@@ -30,6 +30,7 @@ export function rolesOf(m: Mapping, columns: number): Role[] {
     if (m.layout.kind === 'matrix' && m.agreed === j) return 'agreed';
     if (m.layout.kind === 'matrix' && m.reason === j) return 'reason';
     if (m.layout.kind === 'matrix') return m.layout.coders.includes(j) ? 'ratings' : 'none';
+    if (m.layout.kind === 'prism_qda') return 'none';
     return m.layout.coder === j ? 'coder' : m.layout.rating === j ? 'ratings' : 'none';
   });
 }
@@ -41,7 +42,8 @@ export function assign(roles: Role[], shape: Shape, j: number, role: Role): Role
 }
 
 /** The roles as columns, or a sentence saying what is still to be chosen. */
-export function columnsFrom(roles: Role[], shape: Shape): Pick<Mapping, 'layout' | 'unit' | 'text' | 'agreed' | 'reason'> | string {
+export function columnsFrom(roles: Role[], shape: Shape, overlapping = false): Pick<Mapping, 'layout' | 'unit' | 'text' | 'agreed' | 'reason'> | string {
+  if (shape === 'prism_qda') return { layout: { kind: shape, overlapping }, unit: null, text: null, agreed: null, reason: null };
   const at = (r: Role) => {
     const j = roles.indexOf(r);
     return j < 0 ? null : j;

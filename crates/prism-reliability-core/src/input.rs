@@ -19,6 +19,8 @@ pub enum Measurement {
 pub enum Rating {
     Number(f64),
     Label(String),
+    /// Several codes on one unit, in any order. Empty when the coder looked at the unit and gave it none.
+    Set(Vec<String>),
 }
 
 impl Rating {
@@ -28,6 +30,23 @@ impl Rating {
             // Adding zero turns -0 into 0, so the two are one category.
             Rating::Number(x) => format!("{}", x + 0.0),
             Rating::Label(s) => s.clone(),
+            Rating::Set(_) => match self.codes() {
+                codes if codes.is_empty() => "No code".into(),
+                codes => codes.join("; "),
+            },
+        }
+    }
+
+    /// Each code once, in alphabetical order. A single rating is one code.
+    pub fn codes(&self) -> Vec<String> {
+        match self {
+            Rating::Set(codes) => {
+                let mut codes = codes.clone();
+                codes.sort();
+                codes.dedup();
+                codes
+            }
+            one => vec![one.label()],
         }
     }
 
@@ -35,6 +54,7 @@ impl Rating {
         match self {
             Rating::Number(x) => Some(x + 0.0),
             Rating::Label(s) => s.trim().parse::<f64>().ok().map(|x| x + 0.0),
+            Rating::Set(_) => None,
         }
         .filter(|x| x.is_finite())
     }
@@ -81,14 +101,17 @@ pub struct Request {
     /// categories found in the ratings are used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub categories: Option<Vec<String>>,
+    /// Compare only whether each coder gave a unit this one code. For units that carry several codes, taken one at a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     pub units: Vec<Unit>,
     #[serde(default)]
     pub settings: Settings,
 }
 
-/// The different ratings in the data: numbers in order, then words alphabetically.
+/// The different codes in the data: numbers in order, then words alphabetically.
 pub fn categories(r: &Request) -> Vec<String> {
-    let mut found: Vec<(f64, String)> = given(r).map(|(_, x)| (x.number().unwrap_or(f64::INFINITY), x.label())).collect();
+    let mut found: Vec<(f64, String)> = given(r).flat_map(|(_, x)| x.codes()).map(|c| (Rating::Label(c.clone()).number().unwrap_or(f64::INFINITY), c)).collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
     found.dedup_by(|a, b| a.1 == b.1);
     found.into_iter().map(|f| f.1).collect()
@@ -101,6 +124,8 @@ pub(crate) struct Coded {
     /// The number each category stands for. Its position, for nominal and ordinal data.
     pub values: Vec<f64>,
     pub units: Vec<Vec<Option<usize>>>,
+    /// Where units carry several codes: the codes, and which of them each category (a set of codes) holds.
+    pub sets: Option<(Vec<String>, Vec<Vec<usize>>)>,
 }
 
 pub(crate) fn code(r: &Request) -> Result<Coded, String> {
@@ -124,6 +149,8 @@ pub(crate) fn code(r: &Request) -> Result<Coded, String> {
         return Err(format!("Unit {} has a rating that is not a finite number.", u.id));
     }
     match r.measurement {
+        Measurement::Nominal if has_sets(r) => sets(r),
+        _ if has_sets(r) => Err("Units that carry several codes are compared at the nominal level.".into()),
         Measurement::Interval | Measurement::Ratio => numbers(r),
         Measurement::Nominal | Measurement::Ordinal => scale(r),
     }
@@ -131,6 +158,25 @@ pub(crate) fn code(r: &Request) -> Result<Coded, String> {
 
 fn given(r: &Request) -> impl Iterator<Item = (&Unit, &Rating)> {
     r.units.iter().flat_map(|u| u.ratings.iter().flatten().map(move |x| (u, x)))
+}
+
+/// Whether units can carry several codes.
+pub fn has_sets(r: &Request) -> bool {
+    given(r).any(|(_, x)| matches!(x, Rating::Set(_)))
+}
+
+/// Each different set of codes is a category.
+fn sets(r: &Request) -> Result<Coded, String> {
+    let codes = r.categories.clone().unwrap_or_else(|| categories(r));
+    let mut labels: Vec<(String, Vec<String>)> = given(r).map(|(_, x)| (x.label(), x.codes())).collect();
+    labels.sort();
+    labels.dedup();
+    let place = |c: &String| codes.iter().position(|k| k == c).ok_or_else(|| format!("The code \"{c}\" is used in the data but is not in the list of codes."));
+    let members = labels.iter().map(|(_, m)| m.iter().map(place).collect()).collect::<Result<_, String>>()?;
+    let at = |x: &Rating| labels.binary_search(&(x.label(), x.codes())).ok();
+    let units = r.units.iter().map(|u| u.ratings.iter().map(|x| x.as_ref().and_then(at)).collect()).collect();
+    let labels: Vec<String> = labels.into_iter().map(|l| l.0).collect();
+    Ok(Coded { values: (0..labels.len()).map(|i| i as f64).collect(), labels, units, sets: Some((codes, members)) })
 }
 
 fn numbers(r: &Request) -> Result<Coded, String> {
@@ -146,7 +192,7 @@ fn numbers(r: &Request) -> Result<Coded, String> {
     values.dedup();
     let at = |x: &Rating| values.iter().position(|v| Some(*v) == x.number());
     let units = r.units.iter().map(|u| u.ratings.iter().map(|x| x.as_ref().and_then(at)).collect()).collect();
-    Ok(Coded { labels: values.iter().map(|v| format!("{v}")).collect(), units, values })
+    Ok(Coded { labels: values.iter().map(|v| format!("{v}")).collect(), units, values, sets: None })
 }
 
 fn scale(r: &Request) -> Result<Coded, String> {
@@ -185,5 +231,5 @@ fn scale(r: &Request) -> Result<Coded, String> {
         }
         units.push(row);
     }
-    Ok(Coded { values: (0..labels.len()).map(|i| i as f64).collect(), labels, units })
+    Ok(Coded { values: (0..labels.len()).map(|i| i as f64).collect(), labels, units, sets: None })
 }

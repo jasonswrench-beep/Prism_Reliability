@@ -1,6 +1,6 @@
 //! What a report says beyond the coefficients, and what a request may contain.
 
-use prism_reliability_core::{analyze, Cause, Coefficient, Measurement, Rating, Request, Settings, Unit, FORMAT};
+use prism_reliability_core::{analyze, apa, Cause, Coefficient, Measurement, Rating, Request, Settings, Unit, FORMAT};
 
 fn request(measurement: Measurement, rows: &[&[&str]]) -> Request {
     Request {
@@ -9,6 +9,7 @@ fn request(measurement: Measurement, rows: &[&[&str]]) -> Request {
         measurement,
         coders: (0..rows[0].len()).map(|c| format!("Coder {}", c + 1)).collect(),
         categories: None,
+        code: None,
         units: rows
             .iter()
             .enumerate()
@@ -215,4 +216,53 @@ fn the_planned_number_gives_the_width_asked_for() {
     assert_ne!(s, sample(50, 20, 10).unwrap());
     assert_eq!(sample(3, 3, 1).unwrap(), [0, 1, 2]);
     assert!(sample(3, 4, 1).is_err() && sample(3, 0, 1).is_err());
+}
+
+/// Two codes on some units; "" is a unit the coder did not rate, and "-" one they gave no code.
+fn sets(rows: &[&[&str]]) -> Request {
+    let mut r = request(Measurement::Nominal, rows);
+    for x in r.units.iter_mut().flat_map(|u| u.ratings.iter_mut().flatten()) {
+        *x = Rating::Set(x.label().chars().filter(|c| *c != '-').map(String::from).collect());
+    }
+    r
+}
+
+#[test]
+fn units_with_several_codes_compare_as_sets_or_one_code_at_a_time() {
+    let mut r = sets(&[&["ab", "ba"], &["a", "ab"], &["b", "b"], &["-", "c"], &["c", ""], &["c", "c"]]);
+    let report = analyze(&r).unwrap();
+    assert!(report.several && report.pairs[0].confusion.is_empty());
+    assert_eq!((report.codes.join(""), report.units_compared, report.disagreements.len()), ("abc".into(), 5, 2));
+    // The order codes were given in makes no difference, and a set's name lists them.
+    assert!(report.categories.contains(&"a; b".to_string()) && report.categories.contains(&"No code".to_string()));
+    let p = apa::paragraph(&report, &r.settings, Coefficient::AlphaMasi, None).unwrap();
+    assert!(p.contains("using three codes, and a unit could carry more than one.") && p.contains("with MASI distance, was α"), "{p}");
+    assert!(p.contains("counting only identical sets of codes, was 60.0%"), "{p}");
+    r.code = Some("b".into());
+    let one = analyze(&r).unwrap();
+    assert_eq!(one.categories, ["Applied", "Not applied"]);
+    assert_eq!((one.disagreements.len(), one.codes.len(), one.by_category.len()), (1, 3, 3));
+    let p = apa::paragraph(&one, &r.settings, Coefficient::CohenKappa, None).unwrap();
+    assert!(p.contains("rated six units for whether the code \"b\" applied."), "{p}");
+    r.code = Some("z".into());
+    assert!(analyze(&r).unwrap_err().contains("No coder used"));
+    r.code = None;
+    r.measurement = Measurement::Ordinal;
+    assert!(analyze(&r).unwrap_err().contains("nominal"));
+}
+
+#[test]
+fn a_set_of_codes_reads_from_json_as_a_list() {
+    let r: Request = serde_json::from_str(r#"{"format":1,"measurement":"nominal","coders":["A","B"],"units":[{"id":"1","ratings":[["x","y"],["y","x"]]},{"id":"2","ratings":[["x"],[]]}]}"#).unwrap();
+    assert_eq!(analyze(&r).unwrap().disagreements.len(), 1);
+}
+
+#[test]
+fn a_correlation_is_never_the_result() {
+    // The second coder is always ten higher: a perfect correlation and poor agreement.
+    let r = request(Measurement::Interval, &[&["1", "11"], &["2", "12"], &["3", "13"], &["5", "15"]]);
+    let report = analyze(&r).unwrap();
+    let value = |c| report.values.iter().find(|v| v.coefficient == c).unwrap().value.unwrap();
+    assert!((value(Coefficient::Pearson) - 1.0).abs() < 1e-12 && value(Coefficient::KrippendorffAlpha) < 0.0);
+    assert!(apa::paragraph(&report, &r.settings, Coefficient::Pearson, None).unwrap_err().contains("association, not agreement"));
 }

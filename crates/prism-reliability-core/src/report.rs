@@ -1,14 +1,16 @@
 //! Every result for one set of coded data.
 
+use prismqda_stats::correlation::{pearson, spearman, Correlation};
 use prismqda_stats::{self as shared, dist::norm_quantile};
 use serde::{Deserialize, Serialize};
 
-use crate::alpha::alpha;
+use crate::alpha::{alpha, alpha_by};
 use crate::bootstrap;
 use crate::gwet::gwet;
 use crate::icc::{Icc, Model};
-use crate::input::{code, Coded, Measurement, Request, FORMAT};
+use crate::input::{code, Coded, Measurement, Rating, Request, Unit, FORMAT};
 use crate::kappa::{kappa, Kappa, Weights};
+use crate::sets::{jaccard, masi};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +32,12 @@ pub enum Coefficient {
     Icc1k,
     Icc2k,
     Icc3k,
+    /// Krippendorff's alpha for units that carry several codes, by how far two sets of codes differ.
+    AlphaMasi,
+    AlphaJaccard,
+    /// Association between two coders, which is not agreement.
+    Pearson,
+    Spearman,
 }
 
 const ICCS: [(Coefficient, Model, bool); 6] = [
@@ -44,6 +52,16 @@ const ICCS: [(Coefficient, Model, bool); 6] = [
 impl Coefficient {
     pub fn is_icc(self) -> bool {
         ICCS.iter().any(|i| i.0 == self)
+    }
+
+    pub fn is_correlation(self) -> bool {
+        matches!(self, Coefficient::Pearson | Coefficient::Spearman)
+    }
+
+    /// Whether it can stand alone in a write-up. Percent agreement ignores chance, and a correlation misses a coder who
+    /// rates everything higher.
+    pub fn can_lead(self) -> bool {
+        self != Coefficient::PercentAgreement && !self.is_correlation()
     }
 }
 
@@ -66,7 +84,7 @@ pub struct Value {
     /// Resamples where the coefficient was undefined, which the interval leaves out.
     pub undefined_resamples: usize,
     /// From a formula: the asymptotic standard error for Cohen's and weighted kappa, the F distribution for intraclass
-    /// correlations.
+    /// correlations, and Fisher's z for Pearson's correlation.
     pub formula: Option<Interval>,
     pub standard_error: Option<f64>,
 }
@@ -82,7 +100,7 @@ impl Value {
 /// How reliably one category is told from all the others.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CategoryValue {
-    /// Its place in [`Report::categories`].
+    /// Its place in [`Report::codes`].
     pub category: usize,
     /// How many ratings put a unit in it, among units with at least two ratings.
     pub ratings: usize,
@@ -100,9 +118,11 @@ pub struct Pair {
     pub second: usize,
     pub units: usize,
     pub percent_agreement: Option<f64>,
-    /// Cohen's kappa for nominal data; linear and quadratic weighted kappa for ordinal.
-    pub kappas: Vec<PairValue>,
-    /// `confusion[a][b]`: units the first coder put in category `a` and the second in `b`. Empty for interval and ratio data.
+    /// Cohen's kappa for nominal data; linear and quadratic weighted kappa and Spearman's correlation for ordinal; both
+    /// correlations for interval and ratio; alpha with MASI distance for sets of codes.
+    pub values: Vec<PairValue>,
+    /// `confusion[a][b]`: units the first coder put in category `a` and the second in `b`. Empty for interval and ratio data
+    /// and for sets of codes.
     pub confusion: Vec<Vec<usize>>,
 }
 
@@ -150,11 +170,17 @@ pub struct Report {
     pub measurement: Measurement,
     pub coders: Vec<String>,
     pub categories: Vec<String>,
+    /// The codes in [`Report::by_category`]: the categories, except where units carry several codes.
+    pub codes: Vec<String>,
+    /// Units carry several codes, so each category is a set of them.
+    pub several: bool,
+    /// The one code this report is about, when codes are taken one at a time.
+    pub code: Option<String>,
     pub units: usize,
     /// Units with at least two ratings.
     pub units_compared: usize,
     pub values: Vec<Value>,
-    /// One for each category, for nominal and ordinal data.
+    /// One for each code, for nominal and ordinal data.
     pub by_category: Vec<CategoryValue>,
     pub pairs: Vec<Pair>,
     pub disagreements: Vec<Disagreement>,
@@ -166,6 +192,21 @@ const SKEWED: f64 = 0.70;
 /// At this difference between two coders' category use, bias is named as a cause.
 const BIASED: f64 = 0.10;
 
+/// What a coder did with a unit, when one code is looked at alone.
+const APPLIED: &str = "Applied";
+const NOT_APPLIED: &str = "Not applied";
+
+type Distance = fn(&[usize], &[usize]) -> f64;
+const SET_ALPHAS: [(Coefficient, Distance); 2] = [(Coefficient::AlphaMasi, masi), (Coefficient::AlphaJaccard, jaccard)];
+
+fn correlations_for(m: Measurement) -> &'static [Coefficient] {
+    match m {
+        Measurement::Nominal => &[],
+        Measurement::Ordinal => &[Coefficient::Spearman],
+        _ => &[Coefficient::Pearson, Coefficient::Spearman],
+    }
+}
+
 fn kappas_for(m: Measurement) -> &'static [(Coefficient, Weights)] {
     match m {
         Measurement::Nominal => &[(Coefficient::CohenKappa, Weights::None)],
@@ -176,6 +217,9 @@ fn kappas_for(m: Measurement) -> &'static [(Coefficient, Weights)] {
 
 /// Computes every coefficient that suits the level of measurement and the number of coders.
 pub fn analyze(r: &Request) -> Result<Report, String> {
+    if let Some(code) = &r.code {
+        return one_code(r, code);
+    }
     let data = code(r)?;
     let coders = r.coders.len();
     // Units by their ratings alone, for the coefficients that take no notice of who gave them.
@@ -186,22 +230,33 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
     let shares: Vec<Option<f64>> = given.iter().map(|u| matching(u)).collect();
     values.push(resampled(r, Coefficient::PercentAgreement, units_compared, |pick| mean(pick.iter().filter_map(|&i| shares[i]))));
     if coders == 2 {
-        for &(c, w) in kappas_for(r.measurement) {
+        for &(c, w) in kappas_for(r.measurement).iter().filter(|_| data.sets.is_none()) {
             values.push(two_coder_kappa(r, &data, c, w));
         }
     }
-    if r.measurement == Measurement::Nominal {
+    if r.measurement == Measurement::Nominal && data.sets.is_none() {
         let table = shared::Ratings::new(data.labels.len().max(2), data.units.clone())?;
         let (which, ours) = if coders == 2 { (shared::Coefficient::ScottPi, Coefficient::ScottPi) } else { (shared::Coefficient::FleissKappa, Coefficient::FleissKappa) };
         values.push(nominal(r, &table, which, ours));
     }
-    values.push(resampled(r, Coefficient::KrippendorffAlpha, units_compared, |pick| {
-        let picked: Vec<&[usize]> = pick.iter().map(|&i| given[i].as_slice()).collect();
-        alpha(&picked, &data.values, r.measurement)
-    }));
+    if let Some((_, members)) = &data.sets {
+        for (c, distance) in SET_ALPHAS {
+            let k = members.len();
+            let between: Vec<f64> = members.iter().flat_map(|a| members.iter().map(move |b| distance(a, b))).collect();
+            values.push(resampled(r, c, units_compared, |pick| {
+                let picked: Vec<&[usize]> = pick.iter().map(|&i| given[i].as_slice()).collect();
+                alpha_by(&picked, k, |a, b| between[a * k + b])
+            }));
+        }
+    } else {
+        values.push(resampled(r, Coefficient::KrippendorffAlpha, units_compared, |pick| {
+            let picked: Vec<&[usize]> = pick.iter().map(|&i| given[i].as_slice()).collect();
+            alpha(&picked, &data.values, r.measurement)
+        }));
+    }
     let categorical = matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal);
     let gwets: &[(Coefficient, Weights)] = match r.measurement {
-        Measurement::Nominal => &[(Coefficient::GwetAc1, Weights::None)],
+        Measurement::Nominal if data.sets.is_none() => &[(Coefficient::GwetAc1, Weights::None)],
         Measurement::Ordinal => &[(Coefficient::GwetAc2Linear, Weights::Linear), (Coefficient::GwetAc2Quadratic, Weights::Quadratic)],
         _ => &[],
     };
@@ -214,7 +269,10 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
     if !categorical {
         values.extend(intraclass(r, &data));
     }
-    let by_category = if categorical { (0..data.labels.len()).map(|c| one_category(r, &given, c)).collect() } else { Vec::new() };
+    if coders == 2 {
+        values.extend(correlations_for(r.measurement).iter().map(|&c| two_coder_correlation(r, &data, c)));
+    }
+    let by_category = if categorical { each_category(r, &data, &given) } else { Vec::new() };
 
     let disagreements = given
         .iter()
@@ -230,6 +288,9 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
         coders: r.coders.clone(),
         pairs: (0..coders).flat_map(|a| (a + 1..coders).map(move |b| (a, b))).map(|(a, b)| pair(r.measurement, &data, a, b)).collect(),
         by_category,
+        several: data.sets.is_some(),
+        code: None,
+        codes: data.sets.map_or_else(|| data.labels.clone(), |s| s.0),
         categories: data.labels,
         units: r.units.len(),
         units_compared,
@@ -237,6 +298,25 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
         disagreements,
         warning,
     })
+}
+
+/// Whether each coder gave each unit one code, whatever else they gave it. The table of all the codes stays, so a weak
+/// one can be found.
+fn one_code(r: &Request, code: &str) -> Result<Report, String> {
+    if r.measurement != Measurement::Nominal {
+        return Err("Codes are taken one at a time at the nominal level.".into());
+    }
+    let all = Request { code: None, ..r.clone() };
+    let data = crate::input::code(&all)?;
+    let codes = data.sets.as_ref().map_or(&data.labels, |s| &s.0);
+    if !codes.iter().any(|c| c == code) {
+        return Err(format!("No coder used the code \"{code}\"."));
+    }
+    let applied = |x: &Rating| Rating::Label(if x.codes().iter().any(|c| c == code) { APPLIED } else { NOT_APPLIED }.into());
+    let units = r.units.iter().map(|u| Unit { ratings: u.ratings.iter().map(|x| x.as_ref().map(applied)).collect(), ..u.clone() }).collect();
+    let report = analyze(&Request { units, categories: Some(vec![APPLIED.into(), NOT_APPLIED.into()]), ..all })?;
+    let given: Vec<Vec<usize>> = data.units.iter().map(|u| u.iter().flatten().copied().collect()).collect();
+    Ok(Report { by_category: each_category(r, &data, &given), codes: codes.clone(), code: Some(code.into()), ..report })
 }
 
 /// The share of pairs of ratings in a unit that match.
@@ -308,6 +388,25 @@ fn two_coder_kappa(r: &Request, data: &Coded, coefficient: Coefficient, weights:
     v
 }
 
+fn correlation(c: Coefficient, both: &[(usize, usize)], values: &[f64], confidence: f64) -> Option<Correlation> {
+    let (x, y): (Vec<f64>, Vec<f64>) = both.iter().map(|&(a, b)| (values[a], values[b])).unzip();
+    if c == Coefficient::Pearson { pearson(&x, &y, confidence) } else { spearman(&x, &y, confidence) }
+}
+
+/// Over the units both coders rated.
+fn two_coder_correlation(r: &Request, data: &Coded, c: Coefficient) -> Value {
+    let pairs: Vec<Option<(usize, usize)>> = data.units.iter().map(|u| Some((u[0]?, u[1]?))).collect();
+    let compute = |pick: &[usize]| correlation(c, &pick.iter().filter_map(|&i| pairs[i]).collect::<Vec<_>>(), &data.values, r.settings.confidence);
+    let both = pairs.iter().flatten().count();
+    let mut v = resampled(r, c, both, |pick| compute(pick).map(|k| k.r));
+    let all: Vec<usize> = (0..pairs.len()).collect();
+    v.formula = compute(&all).and_then(|k| k.ci).map(|(low, high)| Interval { low, high });
+    if v.value.is_none() && both > 0 {
+        v.undefined_because = Some("A correlation needs at least three units that both coders rated, with ratings that vary.".into());
+    }
+    v
+}
+
 /// The six intraclass correlations, over the units every coder rated.
 fn intraclass(r: &Request, data: &Coded) -> Vec<Value> {
     let rows: Vec<Option<Vec<f64>>> = data.units.iter().map(|u| u.iter().map(|c| c.map(|c| data.values[c])).collect()).collect();
@@ -326,13 +425,21 @@ fn intraclass(r: &Request, data: &Coded) -> Vec<Value> {
         .collect()
 }
 
-fn one_category(r: &Request, given: &[Vec<usize>], category: usize) -> CategoryValue {
+fn each_category(r: &Request, data: &Coded, given: &[Vec<usize>]) -> Vec<CategoryValue> {
+    match &data.sets {
+        Some((codes, members)) => (0..codes.len()).map(|c| one_category(r, given, c, |rating| members[rating].contains(&c))).collect(),
+        None => (0..data.labels.len()).map(|c| one_category(r, given, c, |rating| rating == c)).collect(),
+    }
+}
+
+/// `holds` says whether a rating is, or includes, the category.
+fn one_category(r: &Request, given: &[Vec<usize>], category: usize, holds: impl Fn(usize) -> bool) -> CategoryValue {
     // For each unit with two or more ratings: how many it has, how many are this category, and the pairs of one of each,
     // weighted as alpha weights them.
     let units: Vec<Option<(f64, f64, f64)>> = given
         .iter()
         .map(|u| {
-            let (m, here) = (u.len() as f64, u.iter().filter(|c| **c == category).count() as f64);
+            let (m, here) = (u.len() as f64, u.iter().filter(|c| holds(**c)).count() as f64);
             (u.len() >= 2).then(|| (m, here, here * (m - here) / (m - 1.0)))
         })
         .collect();
@@ -353,24 +460,32 @@ fn one_category(r: &Request, given: &[Vec<usize>], category: usize) -> CategoryV
 
 fn pair(m: Measurement, data: &Coded, a: usize, b: usize) -> Pair {
     let both: Vec<(usize, usize)> = data.units.iter().filter_map(|u| Some((u[a]?, u[b]?))).collect();
-    let categorical = matches!(m, Measurement::Nominal | Measurement::Ordinal);
+    let categorical = data.sets.is_none() && matches!(m, Measurement::Nominal | Measurement::Ordinal);
     let t = if categorical { table(data, a, b, 0..data.units.len()) } else { Vec::new() };
+    let values = if let Some((_, members)) = &data.sets {
+        let units: Vec<[usize; 2]> = both.iter().map(|(x, y)| [*x, *y]).collect();
+        let (coefficient, distance) = SET_ALPHAS[0];
+        vec![PairValue { coefficient, value: alpha_by(&units.iter().map(|u| &u[..]).collect::<Vec<_>>(), members.len(), |a, b| distance(&members[a], &members[b])) }]
+    } else {
+        let correlate = |&coefficient: &Coefficient| PairValue { coefficient, value: correlation(coefficient, &both, &data.values, 0.95).map(|c| c.r) };
+        kappas_for(m).iter().map(|&(coefficient, w)| PairValue { coefficient, value: kappa(&t, w).map(|k| k.value) }).chain(correlations_for(m).iter().map(correlate)).collect()
+    };
     Pair {
         first: a,
         second: b,
         units: both.len(),
         percent_agreement: mean(both.iter().map(|(x, y)| f64::from(u8::from(x == y)))),
-        kappas: kappas_for(m).iter().map(|&(coefficient, w)| PairValue { coefficient, value: kappa(&t, w).map(|k| k.value) }).collect(),
+        values,
         confusion: t.iter().map(|row| row.iter().map(|c| *c as usize).collect()).collect(),
     }
 }
 
 fn warn(r: &Request, data: &Coded, values: &[Value]) -> Option<HighAgreementLowKappa> {
-    if !matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal) {
+    if data.sets.is_some() || !matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal) {
         return None;
     }
     let percent_agreement = values.first()?.value.filter(|p| *p >= r.settings.high_agreement)?;
-    let low: Vec<Coefficient> = values[1..].iter().filter(|v| v.value.is_some_and(|x| x < r.settings.low_coefficient)).map(|v| v.coefficient).collect();
+    let low: Vec<Coefficient> = values[1..].iter().filter(|v| v.coefficient.can_lead() && v.value.is_some_and(|x| x < r.settings.low_coefficient)).map(|v| v.coefficient).collect();
     if low.is_empty() {
         return None;
     }

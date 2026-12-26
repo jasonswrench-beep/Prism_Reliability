@@ -54,6 +54,10 @@ fn name_and_symbol(c: Coefficient, r: &Report) -> (String, String) {
         Coefficient::ScottPi => ("Scott's pi".into(), "π"),
         Coefficient::FleissKappa => ("Fleiss' kappa".into(), "κ"),
         Coefficient::KrippendorffAlpha => (format!("Krippendorff's alpha for {level} data"), "α"),
+        Coefficient::AlphaMasi => ("Krippendorff's alpha for sets of codes, with MASI distance,".into(), "α"),
+        Coefficient::AlphaJaccard => ("Krippendorff's alpha for sets of codes, with Jaccard distance,".into(), "α"),
+        Coefficient::Pearson => ("Pearson's correlation".into(), "r"),
+        Coefficient::Spearman => ("Spearman's correlation".into(), "ρ"),
         Coefficient::GwetAc1 => ("Gwet's first-order agreement coefficient".into(), "AC1"),
         Coefficient::GwetAc2Linear => ("Gwet's second-order agreement coefficient with linear weights".into(), "AC2"),
         Coefficient::GwetAc2Quadratic => ("Gwet's second-order agreement coefficient with quadratic weights".into(), "AC2"),
@@ -71,7 +75,7 @@ fn name_and_symbol(c: Coefficient, r: &Report) -> (String, String) {
 /// Which units a coefficient could use.
 fn units_used(v: &Value, r: &Report) -> String {
     let rule = match v.coefficient {
-        Coefficient::KrippendorffAlpha | Coefficient::ScottPi | Coefficient::PercentAgreement | Coefficient::GwetAc1 | Coefficient::GwetAc2Linear | Coefficient::GwetAc2Quadratic => "with at least two ratings",
+        Coefficient::KrippendorffAlpha | Coefficient::AlphaMasi | Coefficient::AlphaJaccard | Coefficient::ScottPi | Coefficient::PercentAgreement | Coefficient::GwetAc1 | Coefficient::GwetAc2Linear | Coefficient::GwetAc2Quadratic => "with at least two ratings",
         _ if r.coders.len() > 2 => "rated by every coder",
         _ => "rated by both coders",
     };
@@ -84,6 +88,9 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
     if main == Coefficient::PercentAgreement {
         return Err("Percent agreement is reported beside another coefficient, never alone, because it ignores agreement by chance.".into());
     }
+    if main.is_correlation() {
+        return Err("A correlation shows association, not agreement: it stays high when one coder rates every unit higher than the other.".into());
+    }
     let v = r.values.iter().find(|v| v.coefficient == main).ok_or("That coefficient does not suit this data.")?;
     let (name, symbol) = name_and_symbol(main, r);
     let Some(value) = v.value else {
@@ -91,6 +98,8 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
     };
     let mut p = format!("{} coders rated {} units", capital(&count(r.coders.len())), count(r.units));
     match r.measurement {
+        _ if r.code.is_some() => p += &format!(" for whether the code \"{}\" applied. ", r.code.as_deref().unwrap_or_default()),
+        _ if r.several => p += &format!(" using {} codes, and a unit could carry more than one. ", count(r.codes.len())),
         Measurement::Nominal | Measurement::Ordinal => p += &format!(" using {} categories. ", count(r.categories.len())),
         _ => p += ". ",
     }
@@ -107,6 +116,7 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
     let categorical = matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal);
     if let Some(a) = r.values.iter().find(|v| categorical && v.coefficient == Coefficient::PercentAgreement).and_then(|v| v.value) {
         let how = if r.coders.len() > 2 { "Average pairwise percent agreement" } else { "Percent agreement" };
+        let how = if r.several { format!("{how}, counting only identical sets of codes,") } else { how.into() };
         p += &format!("{how} was {:.1}%. ", a * 100.0);
     }
     if let Some((c, band)) = convention.and_then(|c| Some((c, c.describe(value)?))) {

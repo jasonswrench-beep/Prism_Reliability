@@ -303,6 +303,7 @@ dependencies = [
  "encoding_rs",
  "prism-reliability-core",
  "serde",
+ "serde_json",
  "zip",
 ]
 

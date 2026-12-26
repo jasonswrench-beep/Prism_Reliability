@@ -2,12 +2,18 @@
 
 import { useId, useState } from 'react';
 import { assign, ROLES, type Role, type Shape } from './roles';
-import type { Coefficient, Measurement, Opened, Settings } from './types';
+import type { Coefficient, Measurement, Opened, Settings, Several } from './types';
 import { LEVELS, plural } from './words';
 
 export interface Choices {
   shape: Shape;
   roles: Role[];
+  /** For PrismQDA's passages: those that overlap are one unit. */
+  overlapping: boolean;
+  several: Several | null;
+  /** The coders that rows name, and those of them not compared. */
+  coders: string[];
+  leaveOut: string[];
   /** Missing codes as typed, separated by commas. */
   missing: string;
   level: Measurement;
@@ -63,46 +69,73 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
                 </select>
               </label>
             )}
-            <fieldset>
-              <legend>Layout</legend>
-              <Radio name={`${id}shape`} checked={c.shape === 'matrix'} label="One row per unit" hint="Each coder has a column." onPick={() => onChange({ shape: 'matrix', roles: c.roles.map((r) => (r === 'coder' ? 'none' : r)) })} />
-              <Radio name={`${id}shape`} checked={c.shape === 'long'} label="One row per unit and coder" hint="One column names the coder." onPick={() => onChange({ shape: 'long', roles: c.roles.map((r, j) => (r === 'ratings' && c.roles.indexOf('ratings') !== j ? 'none' : r)) })} />
-            </fieldset>
-            <table className="columns">
-              <caption>What each column holds</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Column</th>
-                  <th scope="col">Holds</th>
-                </tr>
-              </thead>
-              <tbody>
-                {file.columns.map((name, j) => (
-                  <tr key={j}>
-                    <th scope="row">
-                      {name}
-                      <span className="sample">{file.preview.map((r) => r[j]).filter(Boolean).slice(0, 3).join(', ')}</span>
-                    </th>
-                    <td>
-                      <select aria-label={`What ${name} holds`} value={c.roles[j]} onChange={(e) => onChange({ roles: assign(c.roles, c.shape, j, e.target.value as Role) })}>
-                        {ROLES[c.shape].map((r) => (
-                          <option key={r.role} value={r.role}>
-                            {r.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                  </tr>
+            {c.shape === 'prism_qda' ? (
+              <fieldset>
+                <legend>Which passages are the same unit</legend>
+                <Radio name={`${id}cut`} checked={!c.overlapping} label="Those that start and end together" hint="For coders who coded whole lines, paragraphs or other set units." onPick={() => onChange({ overlapping: false })} />
+                <Radio name={`${id}cut`} checked={c.overlapping} label="Those that overlap" hint="For coders who marked their own passages. A chain of overlapping passages becomes one unit." onPick={() => onChange({ overlapping: true })} />
+              </fieldset>
+            ) : (
+              <>
+                <fieldset>
+                  <legend>Layout</legend>
+                  <Radio name={`${id}shape`} checked={c.shape === 'matrix'} label="One row per unit" hint="Each coder has a column." onPick={() => onChange({ shape: 'matrix', roles: c.roles.map((r) => (r === 'coder' ? 'none' : r)) })} />
+                  <Radio name={`${id}shape`} checked={c.shape === 'long'} label="One row per unit and coder" hint="One column names the coder." onPick={() => onChange({ shape: 'long', roles: c.roles.map((r, j) => (r === 'ratings' && c.roles.indexOf('ratings') !== j ? 'none' : r)) })} />
+                </fieldset>
+                <table className="columns">
+                  <caption>What each column holds</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Column</th>
+                      <th scope="col">Holds</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {file.columns.map((name, j) => (
+                      <tr key={j}>
+                        <th scope="row">
+                          {name}
+                          <span className="sample">
+                            {file.preview
+                              .map((r) => r[j])
+                              .filter(Boolean)
+                              .slice(0, 3)
+                              .join(', ')}
+                          </span>
+                        </th>
+                        <td>
+                          <select aria-label={`What ${name} holds`} value={c.roles[j]} onChange={(e) => onChange({ roles: assign(c.roles, c.shape, j, e.target.value as Role) })}>
+                            {ROLES[c.shape as 'matrix' | 'long'].map((r) => (
+                              <option key={r.role} value={r.role}>
+                                {r.name}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <label className="field">
+                  Codes that mean "no rating"
+                  <input value={c.missing} placeholder="Such as NA, 99" aria-describedby={`${id}missing`} onChange={(e) => onChange({ missing: e.target.value })} />
+                  <span className="hint" id={`${id}missing`}>
+                    Separate them with commas. Empty cells always count as no rating.
+                  </span>
+                </label>
+              </>
+            )}
+            {c.shape !== 'matrix' && (c.coders.length > 2 || c.leaveOut.length > 0) && (
+              <fieldset>
+                <legend>Coders to compare</legend>
+                {c.coders.map((name) => (
+                  <label className="check" key={name}>
+                    <input type="checkbox" checked={!c.leaveOut.includes(name)} onChange={(e) => onChange({ leaveOut: e.target.checked ? c.leaveOut.filter((x) => x !== name) : [...c.leaveOut, name] })} />
+                    <span>{name}</span>
+                  </label>
                 ))}
-              </tbody>
-            </table>
-            <label className="field">
-              Codes that mean "no rating"
-              <input value={c.missing} placeholder="Such as NA, 99" aria-describedby={`${id}missing`} onChange={(e) => onChange({ missing: e.target.value })} />
-              <span className="hint" id={`${id}missing`}>
-                Separate them with commas. Empty cells always count as no rating.
-              </span>
-            </label>
+              </fieldset>
+            )}
           </>
         ) : (
           <p className="hint">
@@ -116,7 +149,8 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
             <Radio key={l} name={`${id}level`} checked={c.level === l} label={LEVELS[l].name} hint={LEVELS[l].hint} onPick={() => onChange({ level: l })} />
           ))}
         </fieldset>
-        {(c.level === 'ordinal' || c.level === 'nominal') && c.categories && <Scale key={c.level} ordered={c.level === 'ordinal'} categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
+        {c.level === 'nominal' && (file.kind === 'table' || file.several) && <SeveralCodes choices={c} fixed={file.kind === 'request'} onChange={onChange} />}
+        {(c.level === 'ordinal' || (c.level === 'nominal' && !c.several)) && c.categories && <Scale key={c.level} ordered={c.level === 'ordinal'} categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
         <label className="field">
           Confidence interval
           <select value={c.settings.confidence} onChange={(e) => onChange({ settings: { ...c.settings, confidence: Number(e.target.value) } })}>
@@ -140,6 +174,50 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
         </button>
       </div>
     </form>
+  );
+}
+
+/** Whether a unit can carry several codes, and how they are compared. */
+function SeveralCodes({ choices: c, fixed, onChange }: { choices: Choices; fixed: boolean; onChange: Props['onChange'] }) {
+  const id = useId();
+  const s = c.several;
+  const set = (change: Partial<Several>) => onChange({ several: { separator: '', code: null, ...s, ...change } });
+  const codes = c.found ?? [];
+  return (
+    <fieldset>
+      <legend>Several codes on one unit</legend>
+      {!fixed && (
+        <label className="check">
+          <input type="checkbox" checked={s !== null} onChange={(e) => onChange({ several: e.target.checked ? { separator: c.shape === 'matrix' ? ';' : '', code: null } : null })} />
+          <span>A unit can carry more than one code</span>
+        </label>
+      )}
+      {s && (
+        <>
+          {!fixed && c.shape !== 'prism_qda' && (
+            <label className="field">
+              What separates codes in a cell
+              <input value={s.separator} aria-describedby={`${id}sep`} onChange={(e) => set({ separator: e.target.value })} />
+              <span className="hint" id={`${id}sep`}>
+                Such as ; or |. {c.shape === 'long' && 'Leave it empty when each code has its own row.'}
+              </span>
+            </label>
+          )}
+          <Radio name={`${id}how`} checked={s.code === null} label="Compare all the codes as a set" hint="Partial credit when two coders share some of the codes." onPick={() => set({ code: null })} />
+          <Radio name={`${id}how`} checked={s.code !== null} label="Compare one code at a time" hint="Whether each coder applied that code or not." onPick={() => codes.length > 0 && set({ code: codes[0] })} />
+          {s.code !== null && (
+            <label className="field">
+              Code
+              <select value={s.code} onChange={(e) => set({ code: e.target.value })}>
+                {(codes.includes(s.code) ? codes : [s.code, ...codes]).map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </>
+      )}
+    </fieldset>
   );
 }
 

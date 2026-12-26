@@ -27,6 +27,7 @@ fn request(case: &Json, replications: usize) -> Request {
         measurement,
         coders: (0..units[0].ratings.len()).map(|c| format!("Coder {}", c + 1)).collect(),
         categories: (k > 0).then(|| (1..=k).map(|c| c.to_string()).collect()),
+        code: None,
         units,
         settings: Settings { replications, ..Settings::default() },
     }
@@ -174,5 +175,70 @@ fn krippendorffs_published_example() {
         let case = named(&cases, &Json::from(format!("published: Krippendorff, {level}"))).unwrap();
         let got = find(&analyze(&request(case, 0)).unwrap().values, "krippendorff_alpha").value.unwrap();
         assert!((got - published).abs() < 0.0005, "{level}: {got}, published {published}");
+    }
+}
+
+#[test]
+fn correlations_agree_with_r_to_six_places() {
+    let (cases, more) = (read("cases.json"), read("more.json"));
+    let (mut compared, mut intervals) = (0, 0);
+    for e in more["correlations"].as_array().unwrap() {
+        let report = analyze(&request(named(&cases, &e["name"]).unwrap(), 10_000)).unwrap();
+        let mut close = |x: f64, y: &Json| {
+            assert!((x - y.as_f64().unwrap()).abs() < SIX_PLACES, "{}: {x}, R gives {y}", e["name"]);
+            compared += 1;
+        };
+        close(find(&report.values, "spearman").value.unwrap(), &e["spearman"]);
+        if !e["pearson"].is_null() {
+            let p = find(&report.values, "pearson");
+            close(p.value.unwrap(), &e["pearson"]);
+            close(p.formula.as_ref().unwrap().low, &e["low"]);
+            close(p.formula.as_ref().unwrap().high, &e["high"]);
+        }
+        for key in ["spearman", "pearson"] {
+            if let Some(b) = e.get(format!("boot_{key}")) {
+                let got = find(&report.values, key).bootstrap.unwrap();
+                for (x, y) in [(got.low, &b["low"]), (got.high, &b["high"])] {
+                    let (y, allowed) = (y.as_f64().unwrap(), 0.15 * b["sd"].as_f64().unwrap());
+                    assert!((x - y).abs() < allowed, "{} {key} bootstrap: {x}, R gives {y} (allowed {allowed})", e["name"]);
+                    intervals += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((compared, intervals), (12, 10));
+}
+
+#[test]
+fn sets_of_codes_agree_with_irrcac_to_six_places() {
+    let (cases, more) = (read("sets.json"), read("more.json"));
+    for (case, e) in cases.as_array().unwrap().iter().zip(more["sets"].as_array().unwrap()) {
+        let set = |x: &Json| x.as_str().map(|s| Rating::Set(s.chars().map(String::from).collect()));
+        let units: Vec<Unit> = case["ratings"].as_array().unwrap().iter().map(|u| Unit { id: "u".into(), text: None, ratings: u.as_array().unwrap().iter().map(set).collect() }).collect();
+        let coders = (0..units[0].ratings.len()).map(|c| c.to_string()).collect();
+        let r = Request { format: FORMAT, sent_by: None, measurement: Measurement::Nominal, coders, categories: None, code: None, units, settings: Settings::default() };
+        let report = analyze(&r).unwrap();
+        for key in ["alpha_masi", "alpha_jaccard"] {
+            let got = find(&report.values, key);
+            let (x, y) = (got.value.unwrap(), e["estimates"][key].as_f64().unwrap());
+            assert!((x - y).abs() < SIX_PLACES, "{} {key}: {x}, R gives {y}", case["name"]);
+            if !e["boot"].is_null() {
+                // Two thousand draws in R and ten thousand here: the difference has a standard error of 0.066 deviations.
+                let (i, b) = (got.bootstrap.unwrap(), &e["boot"][key]);
+                for (x, y) in [(i.low, &b["low"]), (i.high, &b["high"])] {
+                    let (y, allowed) = (y.as_f64().unwrap(), 0.27 * b["sd"].as_f64().unwrap());
+                    assert!((x - y).abs() < allowed, "{} {key} bootstrap: {x}, R gives {y} (allowed {allowed})", case["name"]);
+                }
+            }
+        }
+        // Each code as present or absent, both in the table of all codes and in a report of its own.
+        for (i, (code, alpha)) in e["codes"].as_array().unwrap().iter().zip(e["alphas"].as_array().unwrap()).enumerate() {
+            let (code, y) = (code.as_str().unwrap(), alpha.as_f64().unwrap());
+            let alone = analyze(&Request { code: Some(code.into()), settings: Settings { replications: 0, ..Settings::default() }, ..r.clone() }).unwrap();
+            assert_eq!((report.codes[i].as_str(), alone.code.as_deref()), (code, Some(code)));
+            for x in [report.by_category[i].alpha.unwrap(), find(&alone.values, "krippendorff_alpha").value.unwrap()] {
+                assert!((x - y).abs() < SIX_PLACES, "{} code {code}: {x}, R gives {y}", case["name"]);
+            }
+        }
     }
 }

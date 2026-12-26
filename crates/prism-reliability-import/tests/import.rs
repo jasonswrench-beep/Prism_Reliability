@@ -1,5 +1,5 @@
 use prism_reliability_core::{analyze, Coefficient, Measurement, Rating};
-use prism_reliability_import::{categories, read, request, resolutions, resolved, suggest, to_csv, Layout, Mapping, Resolution, Table};
+use prism_reliability_import::{categories, coders, read, request, resolutions, resolved, suggest, to_csv, Layout, Mapping, Resolution, Several, Table};
 
 fn csv(s: &str) -> Table {
     read("data.csv", s.as_bytes(), None).unwrap()
@@ -141,4 +141,88 @@ fn agreed_codes_for_the_long_layout_are_saved_one_row_per_unit() {
     let out = resolved(Some((&t, &m)), &request(&t, &m).unwrap(), &[(0, Resolution { code: "y".into(), reason: "why".into() })].into()).unwrap();
     assert_eq!(out.columns, ["Unit", "Ann", "Ben", "Agreed code", "Reason for agreed code"]);
     assert_eq!(out.rows, [["1", "x", "y", "y", "why"], ["2", "x", "x", "x", ""], ["3", "", "x", "", ""]]);
+}
+
+/// Made by PrismQDA itself, with the results of its own agreement run on Ada and Ben. The third coder is a model.
+fn exported(name: &str) -> Table {
+    let path = format!("{}/tests/prismqda/{name}", env!("CARGO_MANIFEST_DIR"));
+    read(name, &std::fs::read(path).unwrap(), None).unwrap()
+}
+
+fn same_as_prismqda(t: &Table, m: &Mapping, theirs: &serde_json::Value) {
+    let mut m = m.clone();
+    m.settings.replications = 0;
+    let r = analyze(&request(t, &m).unwrap()).unwrap();
+    for (c, name) in [(Coefficient::PercentAgreement, "percent_agreement"), (Coefficient::CohenKappa, "cohen_kappa"), (Coefficient::ScottPi, "scott_pi"), (Coefficient::GwetAc1, "gwet_ac1"), (Coefficient::KrippendorffAlpha, "krippendorff_alpha")] {
+        let (x, y) = (r.values.iter().find(|v| v.coefficient == c).unwrap().value.unwrap(), theirs[name].as_f64().unwrap());
+        assert!((x - y).abs() < 1e-12, "{name}: {x}, PrismQDA gives {y}");
+    }
+    assert_eq!(r.units_compared as u64, theirs["units_compared"].as_u64().unwrap());
+}
+
+#[test]
+fn coding_from_prismqda_gives_prismqdas_own_results() {
+    let theirs: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{}/tests/prismqda/prismqda-results.json", env!("CARGO_MANIFEST_DIR"))).unwrap()).unwrap();
+    for ending in ["csv", "xlsx"] {
+        let t = exported(&format!("prismqda-single.{ending}"));
+        let m = suggest(&t);
+        assert_eq!((&m.layout, &m.several, &m.leave_out), (&Layout::PrismQda { overlapping: false }, &None, &vec!["Model A".to_string()]));
+        assert_eq!(coders(&t, &m).len(), 3);
+        assert!(t.notes.iter().any(|n| n.contains("AI model")));
+        same_as_prismqda(&t, &m, &theirs["single"]["overall"]);
+
+        let t = exported(&format!("prismqda-several.{ending}"));
+        let mut m = suggest(&t);
+        assert_eq!(m.several, Some(Several::default()));
+        for code in theirs["several"]["by_code"].as_array().unwrap() {
+            m.several = Some(Several { code: Some(code["name"].as_str().unwrap().into()), ..Several::default() });
+            same_as_prismqda(&t, &m, &code["detail"]["agreement"]);
+        }
+    }
+}
+
+const HEAD: &str = "Source,Folder,Unit ID,Speaker,Code,Coder,Coder type,Layer,How it was coded,Text,Start,End,Rationale,Coded on,Case\n";
+
+#[test]
+fn passages_cut_differently_match_as_the_user_chooses() {
+    let t = csv(&format!(
+        "{HEAD}Doc,,,,Cost,Ada,human,coder,human,The fees are high,0,17,,,\nDoc,,,,Cost,Ben,human,coder,human,fees are high,4,17,,,\nDoc,,,,Help,Ada,human,coder,human,Staff were kind,20,35,,,\nDoc,,,,Cost,Ben,human,coder,human,Staff were kind,20,35,,,\nDoc,,,,Cost,Ada,human,final,human,Staff were kind,20,35,,,\nPhoto,,,,Cost,Ada,human,coder,human,[Area of a picture] left,,,,,\n"
+    ));
+    let mut m = suggest(&t);
+    assert_eq!(m.layout, Layout::PrismQda { overlapping: false });
+    for said in ["2 passages overlap", "1 coded area", "1 code from the final layer"] {
+        assert!(t.notes.iter().any(|n| n.starts_with(said)), "{said}: {:?}", t.notes);
+    }
+    assert_eq!(request(&t, &m).unwrap().units.len(), 3);
+    m.layout = Layout::PrismQda { overlapping: true };
+    let r = request(&t, &m).unwrap();
+    assert_eq!((r.units.len(), r.units[0].id.as_str(), r.units[0].text.as_deref()), (2, "Doc, characters 1 to 17", Some("The fees are high")));
+    // Passages that only touch stay apart, and a named unit holds its parts whatever they cover.
+    let t = csv(&format!("{HEAD}Doc,,,,A,Ada,human,coder,human,ab,0,2,,,\nDoc,,,,A,Ben,human,coder,human,cd,2,4,,,\nDoc,,u7,,A,Ada,human,coder,human,ef,5,7,,,\nDoc,,u7,,A,Ada,human,coder,human,gh,8,10,,,\nDoc,,u7,,B,Ben,human,coder,human,ef gh,5,10,,,\n"));
+    let r = request(&t, &Mapping { layout: Layout::PrismQda { overlapping: true }, ..suggest(&t) }).unwrap();
+    assert_eq!(r.units.iter().map(|u| u.id.as_str()).collect::<Vec<_>>(), ["Doc, characters 1 to 2", "Doc, characters 3 to 4", "Doc: u7"]);
+}
+
+#[test]
+fn several_codes_in_a_cell_or_on_rows_of_their_own() {
+    let wide = csv("unit,Ann,Ben\n1,Cost; Access,Access;Cost\n2,Cost,Cost; Help\n3,Help,\n");
+    let m = suggest(&wide);
+    assert_eq!(m.several, Some(Several { separator: ";".into(), code: None }));
+    assert_eq!(categories(&wide, &m).unwrap(), ["Access", "Cost", "Help"]);
+    let long = csv("unit,coder,code\n1,Ann,Cost\n1,Ann,Access\n1,Ben,Access\n1,Ben,Cost\n2,Ann,Cost\n2,Ben,Cost\n2,Ben,Help\n3,Ann,Help\n");
+    let mut l = suggest(&long);
+    assert!(request(&long, &l).unwrap_err().contains("several codes"));
+    l.several = Some(Several::default());
+    let value = |t, m: &Mapping| analyze(&request(t, m).unwrap()).unwrap().values[1].value.unwrap();
+    assert_eq!(value(&wide, &m), value(&long, &l));
+    l.leave_out = vec!["Ben".into()];
+    assert_eq!(request(&long, &l).unwrap().coders, ["Ann"]);
+
+    // Agreed sets are saved beside the originals and open again as sets.
+    l.leave_out.clear();
+    let r = request(&long, &l).unwrap();
+    let out = resolved(Some((&long, &l)), &r, &[(1, Resolution { code: "Cost; Help".into(), reason: "Both".into() })].into()).unwrap();
+    let again = read("a.csv", &to_csv(&out).unwrap(), None).unwrap();
+    assert_eq!(again.rows[0], ["1", "Access; Cost", "Access; Cost", "Access; Cost", ""]);
+    assert_eq!((suggest(&again).several, resolutions(&again, &suggest(&again))[1].code.as_str()), (m.several, "Cost; Help"));
 }
