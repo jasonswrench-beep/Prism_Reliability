@@ -127,6 +127,21 @@ fn every_format_is_written() {
     assert!(report::write(&Project::default(), &plan(), Format::Html).is_err());
 }
 
+#[test]
+fn a_test_against_a_minimum_is_kept_and_reported() {
+    let mut p = project();
+    let first = p.rounds.remove(0);
+    let mapping = Mapping { settings: Settings { minimum: Some(0.7), ..first.mapping.settings.clone() }, ..first.mapping };
+    p.rounds.insert(0, Round::new(first.details, first.source, mapping, BTreeMap::new(), Coefficient::CohenKappa, true).unwrap());
+    let back = Project::read(&p.write().unwrap()).unwrap();
+    assert_eq!(back, p);
+    let html = String::from_utf8(report::write(&back, &plan(), Format::Html).unwrap()).unwrap();
+    assert_eq!(html.matches("Above .70</th>").count(), 1, "only the round with a minimum has the column");
+    assert!(html.contains("was not shown to be above the minimum of .70 set for the study") && html.contains("Tests are one-sided, at the .05 level."));
+    let csv = String::from_utf8(report::write(&back, &plan(), Format::Csv).unwrap()).unwrap();
+    assert!(csv.contains("Cohen's kappa: one-sided p for above 0.7,") && csv.contains("Krippendorff's alpha: share of resamples below 0.7,"));
+}
+
 /// The names on screen and in reports are kept in two places.
 #[test]
 fn the_window_uses_the_same_names() {

@@ -19,6 +19,8 @@ export interface Settings {
   seed: number;
   high_agreement: number;
   low_coefficient: number;
+  /** Test whether agreement is above this. Not a number while what was typed cannot be used. */
+  minimum?: number | null;
 }
 
 export interface Mapping {
@@ -192,4 +194,6 @@ export interface Outcome {
   units: { id: string; text: string | null; resolution: Resolution }[];
   conventions: { coefficient: Coefficient; label: string; cite: string; citation: string }[];
   paragraphs: { coefficient: Coefficient; plain: Result; described: Result }[];
+  /** For each coefficient that could be tested against the minimum. */
+  tested: { coefficient: Coefficient; above: boolean; result: string }[];
 }

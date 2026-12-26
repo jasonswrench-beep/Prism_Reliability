@@ -1,6 +1,6 @@
 //! The six intraclass correlations of Shrout and Fleiss (1979), with the F-based intervals of McGraw and Wong (1996).
 
-use prismqda_stats::dist::f_quantile;
+use prismqda_stats::dist::{f_quantile, f_sf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
@@ -70,6 +70,24 @@ impl Icc {
         v.is_finite().then_some(v)
     }
 
+    /// The F test of McGraw and Wong (1996) that the correlation is above `minimum`: F, its degrees of freedom and the
+    /// one-sided p. `None` when raters agree perfectly, which leaves nothing to test against.
+    pub fn above(&self, model: Model, average: bool, minimum: f64) -> Option<(f64, (f64, f64), f64)> {
+        let Icc { units: n, raters: k, between_units: b, within_units: w, between_raters: r, residual: e } = *self;
+        // The variance between units over the variance of one rating's error, times the raters, at the minimum.
+        let ratio = if average { 1.0 } else { k } * minimum / (1.0 - minimum);
+        let (error, df) = match model {
+            Model::OneWay => (w * (1.0 + ratio), n * (k - 1.0)),
+            Model::TwoWayMixed => (e * (1.0 + ratio), (n - 1.0) * (k - 1.0)),
+            Model::TwoWayRandom => {
+                let (from_raters, from_residual) = (ratio / n * r, (1.0 + ratio * (n - 1.0) / n) * e);
+                (from_raters + from_residual, satterthwaite(from_raters, from_residual, n, k))
+            }
+        };
+        let f = b / error;
+        f.is_finite().then(|| (f, (n - 1.0, df), f_sf(f, n - 1.0, df)))
+    }
+
     /// `None` when raters agree so perfectly that the F ratio has no upper bound.
     pub fn interval(&self, model: Model, average: bool, confidence: f64) -> Option<(f64, f64)> {
         let Icc { units: n, raters: k, between_units: b, within_units: w, between_raters: r, residual: e } = *self;
@@ -89,10 +107,9 @@ impl Icc {
                 if e == 0.0 || rho >= 1.0 {
                     return None;
                 }
-                // Satterthwaite's degrees of freedom for the raters and the residual together.
                 let from_raters = k * rho / (n * (1.0 - rho)) * r;
                 let from_residual = (1.0 + k * rho * (n - 1.0) / (n * (1.0 - rho))) * e;
-                let df = (from_raters + from_residual).powi(2) / (from_raters.powi(2) / (k - 1.0) + from_residual.powi(2) / ((n - 1.0) * (k - 1.0)));
+                let df = satterthwaite(from_raters, from_residual, n, k);
                 let rest = k * r + (k * n - k - n) * e;
                 let (low, high) = (f_quantile(p, n - 1.0, df), f_quantile(p, df, n - 1.0));
                 (n * (b - low * e) / (low * rest + n * b), n * (high * b - e) / (rest + n * high * b))
@@ -103,4 +120,9 @@ impl Icc {
         let (low, high) = (step_up(one.0), step_up(one.1));
         (low.is_finite() && high.is_finite()).then_some((low, high))
     }
+}
+
+/// Satterthwaite's degrees of freedom for the raters and the residual together.
+fn satterthwaite(from_raters: f64, from_residual: f64, units: f64, raters: f64) -> f64 {
+    (from_raters + from_residual).powi(2) / (from_raters.powi(2) / (raters - 1.0) + from_residual.powi(2) / ((units - 1.0) * (raters - 1.0)))
 }

@@ -55,6 +55,8 @@ struct Outcome {
     units: Vec<UnitWords>,
     conventions: Vec<Described>,
     paragraphs: Vec<Paragraph>,
+    /// For each coefficient that could be tested against the minimum.
+    tested: Vec<Tested>,
 }
 
 /// What the data holds when read as the window asks. The coders are listed even when the rest cannot be read yet.
@@ -89,6 +91,14 @@ struct Described {
     label: String,
     cite: String,
     citation: String,
+}
+
+/// Whether a coefficient is above the minimum that was set.
+#[derive(Serialize)]
+struct Tested {
+    coefficient: Coefficient,
+    above: bool,
+    result: String,
 }
 
 /// The paragraph for each coefficient that can lead a write-up, with and without a convention's word for the value.
@@ -160,7 +170,8 @@ fn in_words(report: Report, r: &Request, held: &[Resolution]) -> Outcome {
         }
     }
     let units = report.disagreements.iter().map(|d| UnitWords { id: r.units[d.unit].id.clone(), text: r.units[d.unit].text.clone(), resolution: held.get(d.unit).cloned().unwrap_or_default() }).collect();
-    Outcome { caution: report.caution(), report, units, conventions: described, paragraphs }
+    let tested = report.values.iter().filter_map(|v| v.against.as_ref().map(|a| Tested { coefficient: v.coefficient, above: a.above(r.settings.confidence), result: apa::tested(a) })).collect();
+    Outcome { caution: report.caution(), report, units, conventions: described, paragraphs, tested }
 }
 
 /// A lock left by a command that failed still holds usable data.

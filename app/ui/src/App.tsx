@@ -18,6 +18,7 @@ const DEFAULTS = { confidence: 0.95, replications: 10000, seed: 20261226, high_a
 function mappingFrom(c: Choices, file: Opened): Mapping | string {
   const columns = file.kind === 'table' ? columnsFrom(c.roles, c.shape, c.overlapping) : { layout: { kind: 'matrix' as const, coders: [] }, unit: null, text: null, agreed: null, reason: null };
   if (typeof columns === 'string') return columns;
+  if (Number.isNaN(c.settings.minimum)) return 'Type a minimum above 0 and below 1, or leave it empty.';
   const missing = c.missing.split(',').map((m) => m.trim()).filter(Boolean);
   const several = c.level === 'nominal' ? c.several : null;
   return { ...columns, several, leave_out: c.leaveOut, missing, measurement: c.level, categories: !several && (c.level === 'ordinal' || c.level === 'nominal') ? c.categories : null, settings: c.settings };

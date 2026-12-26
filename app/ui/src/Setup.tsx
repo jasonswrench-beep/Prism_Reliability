@@ -1,6 +1,7 @@
 // The setup panel: how to read the file, the level of measurement and the interval.
 
 import { useId, useState } from 'react';
+import { NumberBox } from './Rounds';
 import { assign, ROLES, type Role, type Shape } from './roles';
 import type { Coefficient, Measurement, Opened, Settings, Several } from './types';
 import { LEVELS, plural } from './words';
@@ -162,6 +163,15 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
           </select>
           <span className="hint">Bootstrap, {plural(c.settings.replications, 'resample')}.</span>
         </label>
+        <NumberBox
+          label="Test against a minimum"
+          placeholder="No test"
+          hint="Checks whether agreement is above a number your team chooses, such as 0.7."
+          wrong="Type a number above 0 and below 1, such as 0.7."
+          value={c.settings.minimum ?? null}
+          valid={(v) => v > 0 && v < 1}
+          onChange={(minimum) => onChange({ settings: { ...c.settings, minimum } })}
+        />
       </div>
       <div className="go">
         {problem && (

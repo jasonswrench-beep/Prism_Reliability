@@ -1,7 +1,7 @@
 //! Every result for one set of coded data.
 
 use prismqda_stats::correlation::{pearson, spearman, Correlation};
-use prismqda_stats::{self as shared, dist::norm_quantile};
+use prismqda_stats::dist::{norm_quantile, norm_sf};
 use serde::{Deserialize, Serialize};
 
 use crate::alpha::{alpha, alpha_by};
@@ -10,6 +10,7 @@ use crate::gwet::gwet;
 use crate::icc::{Icc, Model};
 use crate::input::{code, Coded, Measurement, Rating, Request, Unit, FORMAT};
 use crate::kappa::{kappa, Kappa, Weights};
+use crate::pi::pi;
 use crate::sets::{jaccard, masi};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +114,37 @@ pub struct Value {
     /// correlations, and Fisher's z for Pearson's correlation.
     pub formula: Option<Interval>,
     pub standard_error: Option<f64>,
+    /// Whether it is above [`crate::Settings::minimum`]. `None` when no minimum was set, for percent agreement and
+    /// correlations, and when the ratings leave nothing to test with, as when every one matches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub against: Option<Against>,
+}
+
+/// A one-sided test that a coefficient is above a minimum.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Against {
+    pub minimum: f64,
+    pub test: Test,
+    /// The one-sided p of the z or F test. For the bootstrap, the share of resamples below the minimum.
+    pub p: f64,
+}
+
+impl Against {
+    /// Whether the data shows agreement above the minimum, with the error rate that goes with a confidence level.
+    pub fn above(&self, confidence: f64) -> bool {
+        self.p < 1.0 - confidence
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Test {
+    /// From the large-sample standard error of Cohen's and weighted kappa (Fleiss, Cohen and Everitt, 1969).
+    Z { z: f64 },
+    /// For intraclass correlations (McGraw and Wong, 1996).
+    F { f: f64, df1: f64, df2: f64 },
+    /// For coefficients without a simple formula, as Hayes and Krippendorff (2007) suggest for alpha.
+    Bootstrap,
 }
 
 impl Value {
@@ -283,9 +315,10 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
         }
     }
     if r.measurement == Measurement::Nominal && data.sets.is_none() {
-        let table = shared::Ratings::new(data.labels.len().max(2), data.units.clone())?;
-        let (which, ours) = if coders == 2 { (shared::Coefficient::ScottPi, Coefficient::ScottPi) } else { (shared::Coefficient::FleissKappa, Coefficient::FleissKappa) };
-        values.push(nominal(r, &table, which, ours));
+        // Fleiss' kappa uses the units every coder rated.
+        let (c, ratings, least) = if coders == 2 { (Coefficient::ScottPi, 1, 1) } else { (Coefficient::FleissKappa, coders, 2) };
+        let units = given.iter().filter(|u| u.len() >= ratings.max(2)).count();
+        values.push(resampled(r, c, units, |pick| pi(pick.iter().map(|&i| &given[i][..]).filter(|u| u.len() >= ratings), data.labels.len(), least)));
     }
     if let Some((_, members)) = &data.sets {
         for (c, distance) in SET_ALPHAS {
@@ -381,7 +414,7 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
 
 fn finish(coefficient: Coefficient, value: Option<f64>, units: usize) -> Value {
     let why = if units == 0 { "No unit has the ratings this coefficient needs." } else { "The ratings do not vary enough: agreement above chance cannot be measured when everyone uses one category." };
-    Value { coefficient, value, undefined_because: value.is_none().then(|| why.into()), units, bootstrap: None, undefined_resamples: 0, formula: None, standard_error: None }
+    Value { coefficient, value, undefined_because: value.is_none().then(|| why.into()), units, bootstrap: None, undefined_resamples: 0, formula: None, standard_error: None, against: None }
 }
 
 fn resampled(r: &Request, coefficient: Coefficient, units: usize, mut compute: impl FnMut(&[usize]) -> Option<f64>) -> Value {
@@ -392,20 +425,9 @@ fn resampled(r: &Request, coefficient: Coefficient, units: usize, mut compute: i
         if let Some(p) = bootstrap::percentile(all.len(), s.replications, s.seed, s.confidence, compute) {
             v.bootstrap = Some(Interval { low: p.low, high: p.high });
             v.undefined_resamples = p.undefined;
-        }
-    }
-    v
-}
-
-fn nominal(r: &Request, table: &shared::Ratings, which: shared::Coefficient, ours: Coefficient) -> Value {
-    let a = shared::agreement(table);
-    let units = if which == shared::Coefficient::FleissKappa { a.fleiss_units } else { a.units_compared };
-    let mut v = finish(ours, a.get(which), units);
-    let s = &r.settings;
-    if v.value.is_some() {
-        if let Some(i) = shared::bootstrap_interval(table, which, s.replications, s.seed, s.confidence) {
-            v.bootstrap = Some(Interval { low: i.low, high: i.high });
-            v.undefined_resamples = i.undefined;
+            if let Some(minimum) = s.minimum.filter(|_| coefficient.can_lead()) {
+                v.against = p.below(minimum).map(|p| Against { minimum, test: Test::Bootstrap, p });
+            }
         }
     }
     v
@@ -432,6 +454,10 @@ fn two_coder_kappa(r: &Request, data: &Coded, coefficient: Coefficient, weights:
         let reach = norm_quantile(0.5 + r.settings.confidence / 2.0) * standard_error;
         v.standard_error = Some(standard_error);
         v.formula = Some(Interval { low: (value - reach).max(-1.0), high: (value + reach).min(1.0) });
+        v.against = r.settings.minimum.filter(|_| standard_error > 1e-9).map(|minimum| {
+            let z = (value - minimum) / standard_error;
+            Against { minimum, test: Test::Z { z }, p: norm_sf(z) }
+        });
     }
     v
 }
@@ -465,6 +491,10 @@ fn intraclass(r: &Request, data: &Coded) -> Vec<Value> {
         .map(|&(c, model, average)| {
             let mut v = resampled(r, c, complete, |pick| table(pick)?.value(model, average));
             v.formula = all.as_ref().and_then(|t| t.interval(model, average, r.settings.confidence)).map(|(low, high)| Interval { low, high });
+            v.against = r.settings.minimum.and_then(|minimum| {
+                let (f, (df1, df2), p) = all.as_ref()?.above(model, average, minimum)?;
+                Some(Against { minimum, test: Test::F { f, df1, df2 }, p })
+            });
             if v.value.is_none() && complete > 0 {
                 v.undefined_because = Some("An intraclass correlation needs at least two units that every coder rated, with averages that differ.".into());
             }

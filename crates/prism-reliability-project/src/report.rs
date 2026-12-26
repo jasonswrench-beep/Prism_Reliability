@@ -1,6 +1,6 @@
 //! A report on one or more rounds: chosen parts, laid out once and written in any format.
 
-use prism_reliability_core::{apa, conventions, Coefficient, Interval, Measurement};
+use prism_reliability_core::{apa, conventions, Coefficient, Interval, Measurement, Test};
 use prism_reliability_import::{to_csv, Table as Sheet};
 use serde::{Deserialize, Serialize};
 
@@ -249,6 +249,8 @@ fn round(w: &mut Writer, r: &Round, threshold: Option<f64>, plan: &Plan, referen
         if formula {
             header.push(&by_formula);
         }
+        let above = s.minimum.map(|m| format!("Above {}", apa::minimum(m)));
+        header.extend(above.as_deref());
         header.push("Units");
         let rows = x
             .values
@@ -258,6 +260,9 @@ fn round(w: &mut Writer, r: &Round, threshold: Option<f64>, plan: &Plan, referen
                 if formula {
                     row.push(interval(v.coefficient, v.formula.as_ref()));
                 }
+                if above.is_some() {
+                    row.push(v.against.as_ref().map_or(NONE.into(), |a| format!("{}: {}", if a.above(s.confidence) { "Yes" } else { "Not shown" }, apa::tested(a))));
+                }
                 row.push(v.units.to_string());
                 row
             })
@@ -265,6 +270,9 @@ fn round(w: &mut Writer, r: &Round, threshold: Option<f64>, plan: &Plan, referen
         let mut note = format!("CI = confidence interval. Bootstrap intervals are percentile intervals from {} of units, with seed {}.", plural(s.replications, "resample"), s.seed);
         if formula {
             note += if x.values.iter().any(|v| v.coefficient.is_icc()) { " Formula intervals come from the F distribution, or Fisher's z for Pearson's correlation." } else { " Formula intervals use the asymptotic standard error." };
+        }
+        if let Some(m) = s.minimum {
+            note += &format!(" The minimum, {}, was set by the research team. Tests are one-sided, at the {} level.", apa::minimum(m), apa::minimum(1.0 - s.confidence));
         }
         if x.values.iter().any(|v| v.coefficient.is_correlation()) {
             note += " A correlation shows association, not agreement.";
@@ -398,6 +406,10 @@ fn numbers(p: &Project) -> Result<Vec<u8>, String> {
             }
             for limits in both {
                 add("Coefficient", "All units", v.coefficient.name(), v.value, Some(limits), v.units);
+            }
+            if let Some(a) = &v.against {
+                let what = if a.test == Test::Bootstrap { "share of resamples below" } else { "one-sided p for above" };
+                add("Coefficient", "All units", &format!("{}: {what} {}", v.coefficient.name(), a.minimum), Some(a.p), None, v.units);
             }
         }
         for c in &x.by_category {

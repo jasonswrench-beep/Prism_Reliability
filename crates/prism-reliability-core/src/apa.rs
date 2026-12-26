@@ -1,7 +1,7 @@
 //! The APA-style paragraph for a methods section.
 
 use crate::conventions::Convention;
-use crate::{Coefficient, Measurement, Report, Settings, Value};
+use crate::{Against, Coefficient, Measurement, Report, Settings, Test, Value};
 
 /// A coefficient or interval limit the APA way: two decimals, no zero before the point, a true minus sign.
 pub fn number(x: f64) -> String {
@@ -15,6 +15,28 @@ pub fn fixed(x: f64, decimals: usize) -> String {
     match s.strip_prefix('-') {
         Some(rest) => format!("−{}", rest.strip_prefix('0').unwrap_or(rest)),
         None => s.strip_prefix('0').unwrap_or(&s).to_string(),
+    }
+}
+
+/// A minimum as it was set: two decimals, or three when it has them, as .667 does.
+pub fn minimum(x: f64) -> String {
+    fixed(x, if (x * 100.0 - (x * 100.0).round()).abs() < 1e-9 { 2 } else { 3 })
+}
+
+/// The result of a test against a minimum, such as `z = 2.10, p = .018` or `1.2% of resamples below`.
+pub fn tested(a: &Against) -> String {
+    let p = match a.p {
+        p if p < 0.001 => "p\u{a0}<\u{a0}.001".into(),
+        p if p > 0.999 => "p\u{a0}>\u{a0}.999".into(),
+        p => format!("p\u{a0}=\u{a0}{}", fixed(p, 3)),
+    };
+    let two = |x: f64| format!("{x:.2}").replace('-', "−");
+    match a.test {
+        Test::Z { z } => format!("z\u{a0}=\u{a0}{}, {p}", two(z)),
+        Test::F { f, df1, df2 } => format!("F({df1}, {})\u{a0}=\u{a0}{}, {p}", if df2.fract() == 0.0 { df2.to_string() } else { two(df2) }, two(f)),
+        Test::Bootstrap if a.p == 0.0 => "no resample below".into(),
+        Test::Bootstrap if a.p < 0.001 => "under 0.1% of resamples below".into(),
+        Test::Bootstrap => format!("{:.1}% of resamples below", a.p * 100.0),
     }
 }
 
@@ -117,6 +139,11 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
         p += &format!(", based on {}", units_used(v, r));
     }
     p += ". ";
+    if let Some(a) = &v.against {
+        let how = if a.above(settings.confidence) { "was above" } else { "was not shown to be above" };
+        let result = if a.test == Test::Bootstrap { format!("with {} it", tested(a)) } else { tested(a).replace(", p", ", one-sided p") };
+        p += &format!("The value {how} the minimum of {} set for the study, {result}. ", minimum(a.minimum));
+    }
     // Measured numbers seldom match exactly, so the share that do says nothing.
     let categorical = matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal);
     if let Some(a) = r.values.iter().find(|v| categorical && v.coefficient == Coefficient::PercentAgreement).and_then(|v| v.value) {
@@ -143,6 +170,7 @@ mod tests {
     #[test]
     fn numbers_follow_apa_style() {
         assert_eq!([number(0.8134), number(-0.0712), number(1.0), number(-0.001), number(-1.0)], [".81", "−.07", "1.00", ".00", "−1.00"]);
+        assert_eq!([minimum(0.7), minimum(0.667)], [".70", ".667"]);
         assert_eq!([count(2), count(10), count(1234), count(10_000)], ["two", "10", "1,234", "10,000"]);
     }
 }

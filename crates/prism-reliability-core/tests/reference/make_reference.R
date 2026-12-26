@@ -5,6 +5,7 @@
 #   Rscript make_reference.R irr      (irr 0.85, irrCAC 1.4, jsonlite; also makes the data, cases.json)
 #   Rscript make_reference.R vcd      (vcd 1.4-14, psych, jsonlite; reads cases.json and irr.json)
 #   Rscript make_reference.R more     (irrCAC, jsonlite; reads cases.json; makes sets.json and more.json)
+#   Rscript make_reference.R minimum  (irr, jsonlite; reads cases.json and vcd.json; makes minimum.json)
 #
 # Every resample draw uses a fixed seed. The bootstrap takes a few minutes.
 suppressPackageStartupMessages(library(jsonlite))
@@ -152,6 +153,33 @@ if (part == "irr") {
     list(name = x$name, estimates = lapply(by, function(f) f(all)), codes = codes, alphas = one, boot = boot)
   })
   save_json(list(versions = list(R = R.version.string, irrCAC = as.character(packageVersion("irrCAC"))), correlations = correlations, sets = results), "more.json")
+} else if (part == "minimum") {
+  # Tests that agreement is above a minimum: irr's F tests with r0, the z test from vcd's standard errors, and the share
+  # of bootstrap resamples below the minimum.
+  suppressPackageStartupMessages(library(irr))
+  minima <- c(.4, .6, .7, .9)
+  cases <- fromJSON("cases.json", simplifyDataFrame = FALSE)
+  forms <- list(icc11 = c("oneway", "agreement", "single"), icc21 = c("twoway", "agreement", "single"), icc31 = c("twoway", "consistency", "single"),
+    icc1k = c("oneway", "agreement", "average"), icc2k = c("twoway", "agreement", "average"), icc3k = c("twoway", "consistency", "average"))
+  tests <- list(); add <- function(...) tests[[length(tests) + 1]] <<- list(...)
+  for (x in cases) if (x$categories == 0) for (m in minima) for (f in names(forms)) {
+    i <- icc(x$ratings, model = forms[[f]][1], type = forms[[f]][2], unit = forms[[f]][3], r0 = m)
+    add(name = x$name, coefficient = f, minimum = m, statistic = i$Fvalue, df1 = i$df1, df2 = i$df2, p = i$p.value)
+  }
+  for (x in fromJSON("vcd.json", simplifyDataFrame = FALSE)$cases) for (m in minima) for (f in c("cohen_kappa", "kappa_linear", "kappa_quadratic")) {
+    z <- (x[[f]]$value - m) / x[[f]]$se
+    add(name = x$name, coefficient = f, minimum = m, statistic = z, p = pnorm(z, lower.tail = FALSE))
+  }
+  shares <- list()
+  for (x in Filter(function(x) x$boot, cases)) {
+    set.seed(99); m <- x$ratings; n <- nrow(m)
+    draws <- replicate(10000, {
+      b <- m[sample(n, n, TRUE), , drop = FALSE]
+      c(kripp.alpha(cbind(t(b), c(b[!is.na(b)][1], rep(NA, ncol(b) - 1))), x$level)$value, if (x$level == "nominal" && ncol(m) > 2) kappam.fleiss(b[complete.cases(b), ])$value else NA)
+    })
+    for (k in 1:2) if (!all(is.na(draws[k, ]))) for (q in minima) shares[[length(shares) + 1]] <- list(name = x$name, coefficient = c("krippendorff_alpha", "fleiss_kappa")[k], minimum = q, share = mean(draws[k, ] < q, na.rm = TRUE))
+  }
+  save_json(list(versions = list(R = R.version.string, irr = as.character(packageVersion("irr"))), tests = tests, shares = shares), "minimum.json")
 } else {
   suppressPackageStartupMessages({ library(vcd); library(psych) })
   cases_all <- fromJSON("cases.json", simplifyDataFrame = FALSE)

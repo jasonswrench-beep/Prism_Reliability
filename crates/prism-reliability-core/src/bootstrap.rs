@@ -11,6 +11,18 @@ pub struct Percentile {
     pub high: f64,
     /// Resamples where the coefficient was undefined, which are left out.
     pub undefined: usize,
+    /// The coefficient in each other resample, from the lowest up.
+    pub values: Vec<f64>,
+}
+
+impl Percentile {
+    /// The share of resamples below a value. `None` when every resample gave the same result, which says nothing about
+    /// how far the coefficient could move.
+    pub fn below(&self, value: f64) -> Option<f64> {
+        let (first, last) = (self.values.first()?, self.values.last()?);
+        // A resample exactly at the value can land a rounding error below it.
+        (last - first > 1e-12).then(|| self.values.partition_point(|v| *v < value - 1e-12) as f64 / self.values.len() as f64)
+    }
 }
 
 /// `value` gives the coefficient for the units picked (by index, with repeats).
@@ -35,5 +47,5 @@ pub fn percentile(units: usize, replications: usize, seed: u64, level: f64, mut 
         let (lo, hi) = (pos.floor() as usize, pos.ceil() as usize);
         values[lo] + (values[hi] - values[lo]) * (pos - lo as f64)
     };
-    Some(Percentile { low: at(tail), high: at(1.0 - tail), undefined: replications - values.len() })
+    Some(Percentile { low: at(tail), high: at(1.0 - tail), undefined: replications - values.len(), values })
 }

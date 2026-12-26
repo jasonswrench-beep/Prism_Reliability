@@ -25,6 +25,10 @@ installer yet.
 Every coefficient has a bootstrap confidence interval. Some have a second interval from a formula: asymptotic for the
 two-coder kappas, F-based for the intraclass correlations, and from Fisher's z for Pearson's correlation.
 
+Set a minimum, such as .70, to test whether agreement is above it. Cohen's and weighted kappa get a z test (Fleiss, Cohen
+and Everitt, 1969) and the intraclass correlations an F test (McGraw and Wong, 1996). The other coefficients show the
+share of bootstrap resamples below the minimum (Hayes and Krippendorff, 2007). All are one-sided.
+
 The results also hold the reliability of each category against the rest, each pair of coders' confusion matrix, and the
 units where coders disagree. When high percent agreement sits beside a low coefficient, a warning gives the likely cause.
 

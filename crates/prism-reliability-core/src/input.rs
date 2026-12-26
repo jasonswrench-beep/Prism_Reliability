@@ -80,11 +80,14 @@ pub struct Settings {
     pub high_agreement: f64,
     /// ...and a chance-corrected coefficient is below this.
     pub low_coefficient: f64,
+    /// Test whether agreement is above this value, between 0 and 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { confidence: 0.95, replications: 10_000, seed: 20_261_226, high_agreement: 0.80, low_coefficient: 0.60 }
+        Settings { confidence: 0.95, replications: 10_000, seed: 20_261_226, high_agreement: 0.80, low_coefficient: 0.60, minimum: None }
     }
 }
 
@@ -144,6 +147,9 @@ pub(crate) fn code(r: &Request) -> Result<Coded, String> {
     let s = &r.settings;
     if !(s.confidence > 0.0 && s.confidence < 1.0) {
         return Err("The confidence level must be between 0 and 1.".into());
+    }
+    if s.minimum.is_some_and(|m| !(m > 0.0 && m < 1.0)) {
+        return Err("The minimum to test against must be above 0 and below 1.".into());
     }
     if let Some(u) = r.units.iter().find(|u| u.ratings.len() != r.coders.len()) {
         return Err(format!("Unit {} has {} ratings, but there are {} coders.", u.id, u.ratings.len(), r.coders.len()));

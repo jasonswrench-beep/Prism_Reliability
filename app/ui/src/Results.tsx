@@ -103,6 +103,9 @@ function Summary({ outcome, mapping: { settings }, lead, onChange }: Props) {
   const warning = outcome.caution;
   const level = `${Math.round(settings.confidence * 1000) / 10}%`;
   const formula = r.values.some((x) => x.formula);
+  const minimum = settings.minimum ?? null;
+  const tested = (c: typeof lead) => outcome.tested.find((x) => x.coefficient === c);
+  const test = tested(lead);
   return (
     <>
       <Lead outcome={outcome} lead={lead} onChange={onChange} />
@@ -119,6 +122,17 @@ function Summary({ outcome, mapping: { settings }, lead, onChange }: Props) {
               <b>
                 {level} interval: {range(reported(v), lead)}
               </b>
+            </p>
+          )}
+          {minimum !== null && v.value !== null && (
+            <p>
+              {test ? (
+                <>
+                  {test.above ? 'Above' : 'Not shown to be above'} your minimum of {minimum}: {test.result}.
+                </>
+              ) : (
+                `It could not be tested against your minimum of ${minimum}: the ratings match too closely to say how far the value could move.`
+              )}
             </p>
           )}
           {words && (
@@ -147,6 +161,12 @@ function Summary({ outcome, mapping: { settings }, lead, onChange }: Props) {
                 {r.by_category.length === 0 && <span className="hint">From the F distribution, or Fisher's z for Pearson's correlation.</span>}
               </th>
             )}
+            {minimum !== null && (
+              <th scope="col">
+                Above {minimum}
+                <span className="hint">One-sided test at the {Math.round((1 - settings.confidence) * 1000) / 1000} level.</span>
+              </th>
+            )}
             <th scope="col">Units used</th>
           </tr>
         </thead>
@@ -163,6 +183,7 @@ function Summary({ outcome, mapping: { settings }, lead, onChange }: Props) {
                 {x.undefined_resamples > 0 && <span className="hint">{plural(x.undefined_resamples, 'resample')} left out, where it was undefined.</span>}
               </td>
               {formula && <td>{range(x.formula, x.coefficient)}</td>}
+              {minimum !== null && <td>{tested(x.coefficient) ? <Tested {...tested(x.coefficient)!} /> : '—'}</td>}
               <td>{x.units.toLocaleString('en-US')}</td>
             </tr>
           ))}
@@ -202,6 +223,13 @@ function Summary({ outcome, mapping: { settings }, lead, onChange }: Props) {
     </>
   );
 }
+
+const Tested = ({ above, result }: Outcome['tested'][number]) => (
+  <>
+    {above ? 'Yes' : 'Not shown'}
+    <span className="hint">{result}</span>
+  </>
+);
 
 function Categories({ outcome, settings }: { outcome: Outcome; settings: Settings }) {
   const r = outcome.report;

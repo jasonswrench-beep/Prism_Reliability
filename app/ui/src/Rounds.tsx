@@ -66,33 +66,58 @@ export function RoundDetails({ title, start, button, onSave, onClose }: { title:
   );
 }
 
-export function Threshold({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+interface NumberBox {
+  label: string;
+  placeholder: string;
+  hint: string;
+  /** What to type, said when the number cannot be used. */
+  wrong: string;
+  value: number | null;
+  valid: (v: number) => boolean;
+  /** Given what was typed, which is not a number when it cannot be read or is out of range. */
+  onChange: (v: number | null) => void;
+}
+
+/** A number that may be left empty. */
+export function NumberBox({ label, placeholder, hint, wrong, value, valid, onChange }: NumberBox) {
   const id = useId();
+  const read = (t: string) => (t.trim() ? (valid(Number(t)) ? Number(t) : NaN) : null);
   const [typed, setTyped] = useState(value === null ? '' : String(value));
-  useEffect(() => setTyped((t) => ((t.trim() ? Number(t) : null) === value ? t : value === null ? '' : String(value))), [value]);
-  const read = (t: string) => (t.trim() ? Number(t) : null);
-  const valid = (v: number | null) => v === null || (Number.isFinite(v) && Math.abs(v) <= 1);
+  useEffect(() => setTyped((t) => (Number.isNaN(value) || read(t) === value ? t : value === null ? '' : String(value))), [value]);
+  const usable = !Number.isNaN(read(typed));
   return (
     <div className="field">
-      <label htmlFor={id}>Flag values below</label>
+      <label htmlFor={id}>{label}</label>
       <input
         id={id}
         value={typed}
         inputMode="decimal"
-        placeholder="No threshold"
+        placeholder={placeholder}
+        aria-invalid={!usable}
         aria-describedby={`${id}h`}
         onChange={(e) => {
           setTyped(e.target.value);
-          const v = read(e.target.value);
-          if (valid(v)) onChange(v);
+          onChange(read(e.target.value));
         }}
       />
-      <span className={valid(read(typed)) ? 'hint' : 'problem'} id={`${id}h`} role="status">
-        {valid(read(typed)) ? 'Your team sets this. Krippendorff (2004) suggests 0.800, or 0.667 for tentative conclusions.' : 'Type a number from -1 to 1, such as 0.8.'}
+      <span className={usable ? 'hint' : 'problem'} id={`${id}h`} role="status">
+        {usable ? hint : wrong}
       </span>
     </div>
   );
 }
+
+export const Threshold = ({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) => (
+  <NumberBox
+    label="Flag values below"
+    placeholder="No threshold"
+    hint="Your team sets this. Krippendorff (2004) suggests 0.800, or 0.667 for tentative conclusions."
+    wrong="Type a number from -1 to 1, such as 0.8."
+    value={value}
+    valid={(v) => Math.abs(v) <= 1}
+    onChange={(v) => !Number.isNaN(v) && onChange(v)}
+  />
+);
 
 export const Chart = ({ svg }: { svg: string }) => <div className="chart" dangerouslySetInnerHTML={{ __html: svg }} />;
 

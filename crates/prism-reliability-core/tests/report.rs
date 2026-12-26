@@ -301,3 +301,35 @@ fn the_caution_is_put_in_words() {
     let words = r.caution().unwrap();
     assert!(words.starts_with("Percent agreement is 92.0%, but Cohen's kappa, Scott's pi and Krippendorff's alpha are low. \"a\" holds 94.0%"), "{words}");
 }
+
+#[test]
+fn a_minimum_is_tested_and_put_in_words() {
+    let mut q = two(Measurement::Nominal, &[("yes", "yes", 45), ("yes", "no", 5), ("no", "yes", 5), ("no", "no", 45)]);
+    let against = |q: &Request, c| analyze(q).unwrap().values.into_iter().find(|v| v.coefficient == c).unwrap().against;
+    assert!(against(&q, Coefficient::CohenKappa).is_none(), "nothing is tested until a minimum is set");
+    q.settings.minimum = Some(0.667);
+    let r = analyze(&q).unwrap();
+    assert!(against(&q, Coefficient::PercentAgreement).is_none());
+    // Kappa is .80 with a standard error of .06, so z is 2.217.
+    let kappa = apa::paragraph(&r, &q.settings, Coefficient::CohenKappa, None).unwrap();
+    assert!(kappa.contains("The value was above the minimum of .667 set for the study, z\u{a0}=\u{a0}2.22, one-sided p\u{a0}=\u{a0}.013. "), "{kappa}");
+    let alpha = apa::paragraph(&r, &q.settings, Coefficient::KrippendorffAlpha, None).unwrap();
+    assert!(alpha.contains("set for the study, with ") && alpha.contains("of resamples below it. "), "{alpha}");
+    q.settings.minimum = Some(0.79);
+    assert!(apa::paragraph(&analyze(&q).unwrap(), &q.settings, Coefficient::CohenKappa, None).unwrap().contains("was not shown to be above the minimum of .79"));
+    for wrong in [0.0, 1.0, -0.2, f64::NAN] {
+        q.settings.minimum = Some(wrong);
+        assert!(analyze(&q).unwrap_err().contains("above 0 and below 1"));
+    }
+}
+
+#[test]
+fn perfect_agreement_leaves_no_test() {
+    for m in [Measurement::Nominal, Measurement::Ordinal, Measurement::Interval] {
+        let mut q = two(m, &[("1", "1", 5), ("2", "2", 5), ("3", "3", 4)]);
+        q.settings.minimum = Some(0.7);
+        for v in analyze(&q).unwrap().values {
+            assert!(v.value == Some(1.0) && v.against.is_none(), "{v:?}");
+        }
+    }
+}

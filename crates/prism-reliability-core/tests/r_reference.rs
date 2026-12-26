@@ -2,7 +2,7 @@
 //! errors to six decimal places, bootstrap intervals within bootstrap error at ten thousand resamples.
 
 use prism_reliability_core::plan::{units_needed, Plan};
-use prism_reliability_core::{analyze, Coefficient, Measurement, Rating, Request, Settings, Unit, Value, FORMAT};
+use prism_reliability_core::{analyze, Coefficient, Measurement, Rating, Request, Settings, Test, Unit, Value, FORMAT};
 use serde_json::Value as Json;
 
 const SIX_PLACES: f64 = 5e-7;
@@ -242,4 +242,40 @@ fn sets_of_codes_agree_with_irrcac_to_six_places() {
             }
         }
     }
+}
+
+#[test]
+fn tests_against_a_minimum_agree_with_r() {
+    let (cases, expected) = (read("cases.json"), read("minimum.json"));
+    let against = |e: &Json, replications: usize| {
+        let mut r = request(named(&cases, &e["name"]).unwrap(), replications);
+        r.settings.minimum = e["minimum"].as_f64();
+        match e["coefficient"].as_str().unwrap() {
+            "cohen_kappa" => r.measurement = Measurement::Nominal,
+            "kappa_linear" | "kappa_quadratic" => r.measurement = Measurement::Ordinal,
+            _ => {}
+        }
+        find(&analyze(&r).unwrap().values, e["coefficient"].as_str().unwrap()).against.unwrap()
+    };
+    let tests = expected["tests"].as_array().unwrap();
+    for e in tests {
+        let got = against(e, 0);
+        let pairs = match got.test {
+            Test::Z { z } => vec![("statistic", z)],
+            Test::F { f, df1, df2 } => vec![("statistic", f), ("df1", df1), ("df2", df2)],
+            Test::Bootstrap => panic!("{e}"),
+        };
+        for (what, x) in pairs.into_iter().chain([("p", got.p)]) {
+            let y = e[what].as_f64().unwrap();
+            assert!((x - y).abs() < SIX_PLACES * y.abs().max(1.0), "{e} {what}: {x}");
+        }
+    }
+    let shares = expected["shares"].as_array().unwrap();
+    for e in shares {
+        let (got, share) = (against(e, 10_000), e["share"].as_f64().unwrap());
+        // Four standard errors of the difference between two shares of ten thousand draws, and one unit for the smallest.
+        let allowed = 4.0 * (2.0 * share * (1.0 - share) / 10_000.0).sqrt() + 1e-3;
+        assert!(got.test == Test::Bootstrap && (got.p - share).abs() < allowed, "{e}: {}", got.p);
+    }
+    assert_eq!((tests.len(), shares.len()), (288, 40));
 }
