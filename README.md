@@ -2,8 +2,8 @@
 
 # Prism Reliability
 
-Prism Reliability measures how well two or more coders or raters agree. It is in development and has no
-installer yet.
+Prism Reliability measures how well two or more coders or raters agree. It is in development and has
+not been released.
 
 ## What the core computes
 
@@ -75,6 +75,9 @@ npm ci --prefix app/ui
 cd app/src-tauri
 ../ui/node_modules/.bin/tauri build --no-bundle
 ```
+
+`app/BUILD-INSTALLER.ps1` makes the Windows installer. It builds only from a commit tagged with the version, with nothing
+left uncommitted.
 
 ## Using it from another program
 

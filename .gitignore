@@ -1,5 +1,6 @@
 # Rust build output
 /target/
+/app/src-tauri/target/
 
 # The original design archive; its contents are tracked in assets/.
 /Prism-Reliability.zip

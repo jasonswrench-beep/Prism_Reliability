@@ -31,6 +31,24 @@
       "../../assets/icons/Prism-Reliability.ico",
       "../../assets/icons/Prism-Reliability.icns"
     ],
-    "licenseFile": "../../LICENSE"
+    "licenseFile": "../../LICENSE",
+    "fileAssociations": [
+      { "ext": ["prismrel"], "name": "Prism Reliability project", "description": "Prism Reliability project", "role": "Editor" }
+    ],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../THIRD-PARTY.md": "THIRD-PARTY.md",
+      "../../Typst-NOTICE.txt": "Typst-NOTICE.txt",
+      "../ui/src/assets/fonts/Inter-OFL.txt": "Inter-OFL.txt"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "installerIcon": "../../assets/icons/Prism-Reliability.ico",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
   }
 }
