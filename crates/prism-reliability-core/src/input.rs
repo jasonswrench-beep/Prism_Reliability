@@ -22,7 +22,8 @@ pub enum Rating {
 }
 
 impl Rating {
-    fn label(&self) -> String {
+    /// The rating as the name of a category.
+    pub fn label(&self) -> String {
         match self {
             // Adding zero turns -0 into 0, so the two are one category.
             Rating::Number(x) => format!("{}", x + 0.0),

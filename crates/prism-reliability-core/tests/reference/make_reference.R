@@ -2,7 +2,7 @@
 # Prism Reliability. Run it from this folder once under an R with irr and irrCAC, and once under an R with vcd:
 #
 #   Rscript make_reference.R irr      (irr 0.85, irrCAC 1.4, jsonlite; also makes the data, cases.json)
-#   Rscript make_reference.R vcd      (vcd 1.4-14, jsonlite; reads cases.json)
+#   Rscript make_reference.R vcd      (vcd 1.4-14, psych, jsonlite; reads cases.json and irr.json)
 #
 # Every resample draw uses a fixed seed. The bootstrap takes a few minutes.
 suppressPackageStartupMessages(library(jsonlite))
@@ -42,7 +42,8 @@ make_cases <- function() {
     case("published: Krippendorff, nominal", "nominal", 5, krippendorff),
     case("published: Krippendorff, ordinal", "ordinal", 5, krippendorff),
     case("published: Krippendorff, interval", "interval", 0, krippendorff),
-    case("published: Krippendorff, ratio", "ratio", 0, krippendorff)
+    case("published: Krippendorff, ratio", "ratio", 0, krippendorff),
+    case("published: Shrout and Fleiss", "interval", 0, rbind(c(9,2,5,8), c(6,1,3,2), c(8,4,6,8), c(7,1,2,6), c(10,5,6,9), c(6,2,4,7)))
   )
 }
 
@@ -55,6 +56,21 @@ if (part == "irr") {
   # (kripp.alpha()$nmatchval) and moves alpha slightly. One extra unit rated by a single coder is not pairable, so it
   # cannot change alpha, and it puts irr on the path that follows the definition.
   alpha <- function(m, level) kripp.alpha(cbind(t(m), c(m[!is.na(m)][1], rep(NA, ncol(m) - 1))), level)$value
+  # The package rounds the coefficient but not the two agreements it is made of. Every category of the scheme is named,
+  # used or not, because their number matters.
+  gwet <- function(m, k, weights) {
+    e <- gwet.ac1.raw(m[rowSums(!is.na(m)) > 0, , drop = FALSE], weights = weights, categ.labels = 1:k)$est
+    (e$pa - e$pe) / (1 - e$pe)
+  }
+  forms <- list(icc11 = c("oneway", "agreement", "single"), icc21 = c("twoway", "agreement", "single"), icc31 = c("twoway", "consistency", "single"),
+    icc1k = c("oneway", "agreement", "average"), icc2k = c("twoway", "agreement", "average"), icc3k = c("twoway", "consistency", "average"))
+  iccs <- function(m) lapply(forms, function(f) { i <- icc(m, model = f[1], type = f[2], unit = f[3]); list(value = i$value, low = i$lbound, high = i$ubound) })
+  # Each category against all the others: alpha, and the share of its coincidences that match.
+  by_category <- function(x) {
+    m <- x$ratings
+    cm <- kripp.alpha(cbind(t(m), c(m[!is.na(m)][1], rep(NA, ncol(m) - 1))), "nominal"); used <- sort(unique(m[!is.na(m)]))
+    lapply(seq_along(used), function(i) list(category = used[i], alpha = alpha((m == used[i]) + 0, "nominal"), specific = cm$cm[i, i] / sum(cm$cm[i, ])))
+  }
   estimates <- function(x) {
     m <- x$ratings; full <- m[complete.cases(m), , drop = FALSE]; two <- ncol(m) == 2
     out <- list(percent_agreement = pa.coeff.raw(m)$est$pa, krippendorff_alpha = alpha(m, x$level))
@@ -66,6 +82,8 @@ if (part == "irr") {
       # It returns NaN when a unit has no rating at all, so those units, which carry no information, are dropped first.
       s <- fleiss.kappa.raw(m[rowSums(!is.na(m)) > 0, ])$est; out$scott_pi <- (s$pa - s$pe) / (1 - s$pe)
     }
+    if (x$level == "nominal") out$gwet_ac1 <- gwet(m, x$categories, "unweighted")
+    if (x$level == "ordinal") { out$gwet_ac2_linear <- gwet(m, x$categories, "linear"); out$gwet_ac2_quadratic <- gwet(m, x$categories, "quadratic") }
     if (x$level == "nominal" && !two) out$fleiss_kappa <- kappam.fleiss(full)$value
     out
   }
@@ -74,23 +92,46 @@ if (part == "irr") {
     draws <- replicate(10000, {
       b <- m[sample(n, n, TRUE), , drop = FALSE]
       c(alpha = alpha(b, x$level),
-        kappa = if (x$level != "nominal") NA else if (ncol(m) == 2) kappa2(full(b))$value else kappam.fleiss(full(b))$value)
+        kappa = if (x$level != "nominal") NA else if (ncol(m) == 2) kappa2(full(b))$value else kappam.fleiss(full(b))$value,
+        gwet = switch(x$level, nominal = gwet(b, x$categories, "unweighted"), ordinal = gwet(b, x$categories, "quadratic"), NA),
+        icc = if (x$categories == 0) icc(full(b), model = "twoway", type = "agreement", unit = "single")$value else NA)
     })
     one <- function(v) { v <- v[is.finite(v)]; q <- unname(quantile(v, c(.025, .975))); list(low = q[1], high = q[2], sd = sd(v)) }
     out <- list(krippendorff_alpha = one(draws["alpha", ]))
     if (x$level == "nominal") out[[if (ncol(m) == 2) "cohen_kappa" else "fleiss_kappa"]] <- one(draws["kappa", ])
+    if (x$categories > 0) out[[if (x$level == "nominal") "gwet_ac1" else "gwet_ac2_quadratic"]] <- one(draws["gwet", ])
+    else out$icc21 <- one(draws["icc", ])
     out
   }
   save_json(list(versions = list(R = R.version.string, irr = as.character(packageVersion("irr")), irrCAC = as.character(packageVersion("irrCAC"))),
-    cases = lapply(cases, function(x) list(name = x$name, estimates = estimates(x), bootstrap = if (x$boot) boot(x) else NULL))), "irr.json")
+    cases = lapply(cases, function(x) list(name = x$name, estimates = estimates(x), icc = if (x$categories == 0) iccs(x$ratings) else NULL,
+      by_category = if (x$categories > 0) by_category(x) else NULL, bootstrap = if (x$boot) boot(x) else NULL))), "irr.json")
 } else {
-  suppressPackageStartupMessages(library(vcd))
-  cases <- Filter(function(x) ncol(x$ratings) == 2 && x$categories > 0, fromJSON("cases.json", simplifyDataFrame = FALSE))
+  suppressPackageStartupMessages({ library(vcd); library(psych) })
+  cases_all <- fromJSON("cases.json", simplifyDataFrame = FALSE)
+  cases <- Filter(function(x) ncol(x$ratings) == 2 && x$categories > 0, cases_all)
   one <- function(x) {
     k <- x$categories; tab <- table(factor(x$ratings[, 1], 1:k), factor(x$ratings[, 2], 1:k))
     linear <- Kappa(tab, weights = "Equal-Spacing"); quadratic <- Kappa(tab, weights = "Fleiss-Cohen")
     get <- function(v) list(value = unname(v["value"]), se = unname(v["ASE"]))
     list(name = x$name, cohen_kappa = get(linear$Unweighted), kappa_linear = get(linear$Weighted), kappa_quadratic = get(quadratic$Weighted))
   }
-  save_json(list(versions = list(R = R.version.string, vcd = as.character(packageVersion("vcd"))), cases = lapply(cases, one)), "vcd.json")
+  # psych as a second opinion on irr's intraclass correlations. The two agree except on the limits of ICC(2,k), where irr
+  # does not give the Spearman-Brown step-up of the ICC(2,1) limits, as Shrout and Fleiss define them, and psych does. So
+  # those limits are taken from psych.
+  icc2k <- list()
+  for (x in fromJSON("irr.json", simplifyDataFrame = FALSE)$cases) if (!is.null(x$icc)) {
+    m <- Find(function(y) y$name == x$name, cases_all)$ratings
+    p <- as.matrix(ICC(m[complete.cases(m), ], lmer = FALSE)$results[, c("ICC", "lower bound", "upper bound")])
+    gap <- abs(p - t(sapply(x$icc, unlist))); gap[5, 2:3] <- 0; stopifnot(max(gap) < 1e-6)
+    limits <- p[2, 2:3]; k <- ncol(m); stopifnot(max(abs(k * limits / (1 + (k - 1) * limits) - p[5, 2:3])) < 1e-9)
+    icc2k[[length(icc2k) + 1]] <- list(name = x$name, low = p[5, 2], high = p[5, 3])
+  }
+  # The large-sample standard error of kappa for one unit, for tables the planner expects.
+  plans <- lapply(list(list(expected = .7, shares = c(.5, .5)), list(expected = .8, shares = c(.8, .15, .05)), list(expected = .6, shares = rep(.2, 5))), function(p) {
+    tab <- as.table((1 - p$expected) * outer(p$shares, p$shares) + p$expected * diag(p$shares))
+    se <- unname(Kappa(tab * 1e6)$Unweighted["ASE"]) * 1000
+    c(p, list(width = .2, units = (2 * qnorm(.975) * se / .2)^2))
+  })
+  save_json(list(plans = plans, icc2k = icc2k, versions = list(R = R.version.string, vcd = as.character(packageVersion("vcd")), psych = as.character(packageVersion("psych"))), cases = lapply(cases, one)), "vcd.json")
 }

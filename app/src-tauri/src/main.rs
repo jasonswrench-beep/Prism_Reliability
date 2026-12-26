@@ -5,11 +5,13 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
+use prism_reliability_import::core::plan::{self, Needed, Plan};
 use prism_reliability_import::core::{self, analyze, apa, conventions, Coefficient, Measurement, Report, Request, Settings};
-use prism_reliability_import::{self as import, Mapping, Table};
+use prism_reliability_import::{self as import, Mapping, Resolution, Table};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -20,7 +22,11 @@ enum Open {
 }
 
 #[derive(Default)]
-struct App(Mutex<Option<Open>>);
+struct App {
+    open: Mutex<Option<Open>>,
+    /// The list of units the planner draws a sample from, and where it came from.
+    list: Mutex<Option<(String, Table)>>,
+}
 
 const PREVIEW_ROWS: usize = 8;
 
@@ -51,6 +57,18 @@ struct Outcome {
 struct UnitWords {
     id: String,
     text: Option<String>,
+    /// The code the team agreed on, when the file already holds one.
+    resolution: Resolution,
+}
+
+#[derive(Serialize)]
+struct UnitList {
+    name: String,
+    path: String,
+    sheet: Option<String>,
+    sheets: Vec<String>,
+    rows: usize,
+    notes: Vec<String>,
 }
 
 /// How a published convention describes a coefficient.
@@ -100,7 +118,7 @@ fn request(open: Option<&Open>, m: &Mapping) -> Result<Request, String> {
     }
 }
 
-fn compute(r: &Request) -> Result<Outcome, String> {
+fn compute(r: &Request, held: &[Resolution]) -> Result<Outcome, String> {
     let report = analyze(r)?;
     let mut described = Vec::new();
     let mut paragraphs = Vec::new();
@@ -114,19 +132,19 @@ fn compute(r: &Request) -> Result<Outcome, String> {
             paragraphs.push(Paragraph { coefficient: v.coefficient, plain: write(None), described: write(c.as_ref()) });
         }
     }
-    let units = report.disagreements.iter().map(|d| UnitWords { id: r.units[d.unit].id.clone(), text: r.units[d.unit].text.clone() }).collect();
+    let units = report.disagreements.iter().map(|d| UnitWords { id: r.units[d.unit].id.clone(), text: r.units[d.unit].text.clone(), resolution: held.get(d.unit).cloned().unwrap_or_default() }).collect();
     Ok(Outcome { report, units, conventions: described, paragraphs })
 }
 
 /// A lock left by a command that failed still holds usable data.
-fn held<'a>(app: &'a State<'_, App>) -> std::sync::MutexGuard<'a, Option<Open>> {
-    app.0.lock().unwrap_or_else(|e| e.into_inner())
+fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[tauri::command(async)]
 fn open_file(path: String, sheet: Option<String>, app: State<'_, App>) -> Result<Opened, String> {
     let (opened, data) = open(&path, sheet.as_deref())?;
-    *held(&app) = Some(data);
+    *held(&app.open) = Some(data);
     Ok(opened)
 }
 
@@ -138,7 +156,7 @@ fn started_with() -> Option<String> {
 
 #[tauri::command(async)]
 fn found_categories(ask: Ask, app: State<'_, App>) -> Result<Vec<String>, String> {
-    match held(&app).as_ref().ok_or("Open a data file first.")? {
+    match held(&app.open).as_ref().ok_or("Open a data file first.")? {
         Open::Table(t) => import::categories(t, &ask.mapping),
         Open::Request(r) => Ok(core::categories(r)),
     }
@@ -147,15 +165,69 @@ fn found_categories(ask: Ask, app: State<'_, App>) -> Result<Vec<String>, String
 /// Async, and without holding the data while it computes, so the window never freezes.
 #[tauri::command(async)]
 fn run(ask: Ask, app: State<'_, App>) -> Result<Outcome, String> {
-    let r = request(held(&app).as_ref(), &ask.mapping)?;
-    compute(&r)
+    let (r, already) = {
+        let open = held(&app.open);
+        let already = if let Some(Open::Table(t)) = open.as_ref() { import::resolutions(t, &ask.mapping) } else { Vec::new() };
+        (request(open.as_ref(), &ask.mapping)?, already)
+    };
+    compute(&r, &already)
+}
+
+/// Writes beside the file and then puts it in place, so a failure never leaves half a file where a whole one was.
+fn write_csv(path: &str, t: &Table) -> Result<(), String> {
+    let bytes = import::to_csv(t)?;
+    let beside = format!("{path}.part");
+    std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, path)).map_err(|e| {
+        let _ = std::fs::remove_file(&beside);
+        format!("The file could not be saved. If it is open in another program, close it there and try again. ({e})")
+    })
+}
+
+/// Saves every unit with its original ratings, the agreed code and the reason. `decided` is by the unit's place.
+#[tauri::command(async)]
+fn save_resolved(path: String, ask: Ask, decided: HashMap<usize, Resolution>, app: State<'_, App>) -> Result<(), String> {
+    let open = held(&app.open);
+    let r = request(open.as_ref(), &ask.mapping)?;
+    let source = if let Some(Open::Table(t)) = open.as_ref() { Some((t, &ask.mapping)) } else { None };
+    write_csv(&path, &import::resolved(source, &r, &decided)?)
+}
+
+#[tauri::command]
+fn units_needed(plan: Plan) -> Result<Needed, String> {
+    plan::units_needed(&plan)
+}
+
+#[tauri::command(async)]
+fn open_list(path: String, sheet: Option<String>, app: State<'_, App>) -> Result<UnitList, String> {
+    let name = Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let bytes = std::fs::read(&path).map_err(|e| format!("\"{name}\" could not be opened. ({e})"))?;
+    let t = import::read(&name, &bytes, sheet.as_deref())?;
+    let list = UnitList { name, path: path.clone(), sheet: t.sheet.clone(), sheets: t.sheets.clone(), rows: t.rows.len(), notes: t.notes.clone() };
+    *held(&app.list) = Some((path, t));
+    Ok(list)
+}
+
+fn sample(from: Option<&(String, Table)>, path: &str, size: usize, seed: u64) -> Result<(), String> {
+    let (source, t) = from.ok_or("Choose a list of units first.")?;
+    let same = |a: &str, b: &str| std::fs::canonicalize(a).ok().is_some_and(|a| Some(a) == std::fs::canonicalize(b).ok());
+    if same(source, path) {
+        return Err("That is the full list. Save the sample under another name, so the list is kept.".into());
+    }
+    let rows = plan::sample(t.rows.len(), size, seed)?.into_iter().map(|i| t.rows[i].clone()).collect();
+    write_csv(path, &Table { columns: t.columns.clone(), rows, ..Table::default() })
+}
+
+/// Saves `size` rows of the list, drawn at random, in the list's order.
+#[tauri::command(async)]
+fn save_sample(path: String, size: usize, seed: u64, app: State<'_, App>) -> Result<(), String> {
+    sample(held(&app.list).as_ref(), &path, size, seed)
 }
 
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![open_file, started_with, found_categories, run])
+        .invoke_handler(tauri::generate_handler![open_file, started_with, found_categories, run, save_resolved, units_needed, open_list, save_sample])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }
@@ -172,10 +244,26 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(matches!(opened, Opened::Request { sent_by: Some(ref s), units: 3, .. } if s == "PrismQDA"));
         let Open::Request(r) = data else { panic!() };
-        let o = compute(&r).unwrap();
+        let o = compute(&r, &[]).unwrap();
         assert_eq!((o.units.len(), o.units[0].id.as_str(), o.units[0].text.as_deref()), (1, "s2", Some("Second")));
-        // Kappa, pi and alpha each have a paragraph; percent agreement never leads one.
-        assert_eq!(o.paragraphs.len(), 3);
+        // Kappa, pi, alpha and AC1 each have a paragraph; percent agreement never leads one.
+        assert_eq!(o.paragraphs.len(), 4);
         assert!(o.paragraphs.iter().all(|p| p.plain.is_ok() && p.described.as_ref().unwrap().contains("By the convention of")));
+    }
+
+    #[test]
+    fn a_sample_is_saved_without_touching_the_list() {
+        let dir = std::env::temp_dir().join("prism-reliability-sample-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |n: &str| dir.join(n).to_str().unwrap().to_string();
+        std::fs::write(at("list.csv"), "id,text\n1,a\n2,b\n3,c\n4,d\n").unwrap();
+        let t = import::read("list.csv", &std::fs::read(at("list.csv")).unwrap(), None).unwrap();
+        let list = (at("list.csv"), t);
+        assert!(sample(Some(&list), &at("list.csv"), 2, 1).unwrap_err().contains("another name"));
+        assert!(sample(Some(&list), &at("s.csv"), 5, 1).unwrap_err().contains("The list has 4"));
+        sample(Some(&list), &at("s.csv"), 2, 1).unwrap();
+        let s = import::read("s.csv", &std::fs::read(at("s.csv")).unwrap(), None).unwrap();
+        assert_eq!((s.columns, s.rows.len()), (vec!["id".to_string(), "text".into()], 2));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

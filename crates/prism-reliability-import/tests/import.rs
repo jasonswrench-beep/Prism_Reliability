@@ -1,5 +1,5 @@
 use prism_reliability_core::{analyze, Coefficient, Measurement, Rating};
-use prism_reliability_import::{categories, read, request, suggest, Layout, Mapping, Table};
+use prism_reliability_import::{categories, read, request, resolutions, resolved, suggest, to_csv, Layout, Mapping, Resolution, Table};
 
 fn csv(s: &str) -> Table {
     read("data.csv", s.as_bytes(), None).unwrap()
@@ -102,4 +102,43 @@ fn problems_are_explained() {
     assert!(request(&t, &twice).unwrap_err().contains("\"Ann\" is chosen for two things"));
     let gone = Mapping { unit: Some(40), ..suggest(&t) };
     assert!(request(&t, &gone).unwrap_err().contains("not in this file"));
+}
+
+#[test]
+fn agreed_codes_are_saved_beside_the_originals_and_open_again() {
+    let t = csv("ID,Note,Ann,Ben\n1,\"a, b\",x,x\n2,,x,y\n3,é,NA,y\n4,,y,x\n");
+    let mut m = suggest(&t);
+    m.text = None;
+    m.layout = Layout::Matrix { coders: vec![2, 3] };
+    let decided = [(1, Resolution { code: "y".into(), reason: "It names \"y\", twice".into() })].into();
+    let saved = to_csv(&resolved(Some((&t, &m)), &request(&t, &m).unwrap(), &decided).unwrap()).unwrap();
+
+    let again = read("resolved.csv", &saved, None).unwrap();
+    assert_eq!(again.columns, ["ID", "Note", "Ann", "Ben", "Agreed code", "Reason for agreed code"]);
+    // Agreement is its own code, a decision is kept with its reason, and the rest stays open.
+    assert_eq!(again.rows[0], ["1", "a, b", "x", "x", "x", ""]);
+    assert_eq!(again.rows[1], ["2", "", "x", "y", "y", "It names \"y\", twice"]);
+    assert_eq!(again.rows[2], ["3", "é", "NA", "y", "", ""]);
+    assert_eq!(again.rows[3][4], "");
+
+    let mut m = suggest(&again);
+    assert_eq!((m.agreed, m.reason), (Some(4), Some(5)));
+    assert!(matches!(&m.layout, Layout::Matrix { coders } if !coders.contains(&4) && !coders.contains(&5)));
+    m.layout = Layout::Matrix { coders: vec![2, 3] };
+    assert_eq!(resolutions(&again, &m)[1].code, "y");
+    // A second round keeps the first one's decision, and an emptied decision is emptied.
+    let q = request(&again, &m).unwrap();
+    let second = resolved(Some((&again, &m)), &q, &[(3, Resolution { code: "x".into(), reason: String::new() })].into()).unwrap();
+    assert_eq!((second.columns.len(), second.rows[1][4].as_str(), second.rows[3][4].as_str()), (6, "y", "x"));
+    let emptied = resolved(Some((&again, &m)), &q, &[(1, Resolution::default())].into()).unwrap();
+    assert_eq!(emptied.rows[1][4], "");
+}
+
+#[test]
+fn agreed_codes_for_the_long_layout_are_saved_one_row_per_unit() {
+    let t = csv("unit,coder,code\n1,Ann,x\n1,Ben,y\n2,Ann,x\n2,Ben,x\n3,Ben,x\n");
+    let m = suggest(&t);
+    let out = resolved(Some((&t, &m)), &request(&t, &m).unwrap(), &[(0, Resolution { code: "y".into(), reason: "why".into() })].into()).unwrap();
+    assert_eq!(out.columns, ["Unit", "Ann", "Ben", "Agreed code", "Reason for agreed code"]);
+    assert_eq!(out.rows, [["1", "x", "y", "y", "why"], ["2", "x", "x", "x", ""], ["3", "", "x", "", ""]]);
 }

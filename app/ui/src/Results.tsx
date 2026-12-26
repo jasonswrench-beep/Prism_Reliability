@@ -2,8 +2,8 @@
 
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import type { Choices } from './Setup';
-import type { Interval, Outcome, Settings } from './types';
-import { COEFFICIENTS, commonest, explainWarning, leading, num, percent, plural, show } from './words';
+import type { Interval, Outcome, Resolution, Settings } from './types';
+import { COEFFICIENTS, commonest, explainWarning, leading, num, percent, plural, reported, show, weakest } from './words';
 
 interface Props {
   outcome: Outcome;
@@ -14,9 +14,16 @@ interface Props {
   described: boolean;
   heading: RefObject<HTMLHeadingElement | null>;
   onChange: (change: Partial<Choices>) => void;
+  /** What the team decided for each disagreement, in the report's order. */
+  resolutions: Resolution[];
+  unsaved: boolean;
+  /** Where the agreed codes were last saved. */
+  saved: string;
+  onResolve: (place: number, r: Resolution) => void;
+  onSave: () => void;
 }
 
-const TABS = ['Summary', 'Disagreements', 'Confusion matrix', 'Write-up'] as const;
+const TABS = ['Summary', 'Categories', 'Disagreements', 'Confusion matrix', 'Write-up'] as const;
 
 export function Results(p: Props) {
   const [tab, setTab] = useState(0);
@@ -30,7 +37,7 @@ export function Results(p: Props) {
     buttons.current[to]?.focus();
   };
   const r = p.outcome.report;
-  const views: ReactNode[] = [<Summary {...p} />, <Disagreements outcome={p.outcome} />, <Confusion outcome={p.outcome} />, <WriteUp {...p} />];
+  const views: ReactNode[] = [<Summary {...p} />, <Categories outcome={p.outcome} settings={p.settings} />, <Disagreements {...p} />, <Confusion outcome={p.outcome} />, <WriteUp {...p} />];
   return (
     <>
       <h2 ref={p.heading} tabIndex={-1}>
@@ -48,7 +55,7 @@ export function Results(p: Props) {
         {TABS.map((t, i) => (
           <button key={t} ref={(b) => void (buttons.current[i] = b)} type="button" role="tab" id={`${id}t${i}`} aria-selected={tab === i} aria-controls={`${id}p`} tabIndex={tab === i ? 0 : -1} onClick={() => setTab(i)}>
             {t}
-            {i === 1 && ` (${r.disagreements.length.toLocaleString('en-US')})`}
+            {t === 'Disagreements' && ` (${r.disagreements.length.toLocaleString('en-US')})`}
           </button>
         ))}
       </div>
@@ -85,7 +92,7 @@ function Summary({ outcome, settings, lead, onChange }: Props) {
   const words = outcome.conventions.find((x) => x.coefficient === lead);
   const warning = explainWarning(r);
   const level = `${Math.round(settings.confidence * 1000) / 10}%`;
-  const asymptotic = r.values.some((x) => x.asymptotic);
+  const formula = r.values.some((x) => x.formula);
   return (
     <>
       <Lead outcome={outcome} lead={lead} onChange={onChange} />
@@ -100,7 +107,7 @@ function Summary({ outcome, settings, lead, onChange }: Props) {
           ) : (
             <p>
               <b>
-                {level} interval: {range(v.bootstrap, lead)}
+                {level} interval: {range(reported(v), lead)}
               </b>
             </p>
           )}
@@ -124,7 +131,7 @@ function Summary({ outcome, settings, lead, onChange }: Props) {
             <th scope="col">Coefficient</th>
             <th scope="col">Value</th>
             <th scope="col">{level} bootstrap interval</th>
-            {asymptotic && <th scope="col">{level} asymptotic interval</th>}
+            {formula && <th scope="col">{level} {r.by_category.length > 0 ? 'asymptotic' : 'F-based'} interval</th>}
             <th scope="col">Units used</th>
           </tr>
         </thead>
@@ -140,7 +147,7 @@ function Summary({ outcome, settings, lead, onChange }: Props) {
                 {range(x.bootstrap, x.coefficient)}
                 {x.undefined_resamples > 0 && <span className="hint">{plural(x.undefined_resamples, 'resample')} left out, where it was undefined.</span>}
               </td>
-              {asymptotic && <td>{range(x.asymptotic, x.coefficient)}</td>}
+              {formula && <td>{range(x.formula, x.coefficient)}</td>}
               <td>{x.units.toLocaleString('en-US')}</td>
             </tr>
           ))}
@@ -181,15 +188,73 @@ function Summary({ outcome, settings, lead, onChange }: Props) {
   );
 }
 
+
+function Categories({ outcome, settings }: Pick<Props, 'outcome' | 'settings'>) {
+  const r = outcome.report;
+  if (r.by_category.length === 0) return <p>This view is for categories. This data is {r.measurement}, so see the Summary tab instead.</p>;
+  const weak = weakest(r);
+  return (
+    <>
+      <p>
+        Each category is compared with all the others taken together, so you can see which codes need a clearer definition.
+        {weak && ` The least reliable one is "${r.categories[weak.category]}", with an alpha of ${num(weak.alpha)}.`}
+      </p>
+      <table className="data">
+        <caption>Reliability of each category</caption>
+        <thead>
+          <tr>
+            <th scope="col">Category</th>
+            <th scope="col">Ratings</th>
+            <th scope="col">
+              Matched by another coder
+              <span className="hint">When a coder chose it, how often another coder of that unit did too.</span>
+            </th>
+            <th scope="col">
+              Krippendorff's alpha
+              <span className="hint">This category against the rest.</span>
+            </th>
+            <th scope="col">{Math.round(settings.confidence * 1000) / 10}% bootstrap interval</th>
+          </tr>
+        </thead>
+        <tbody>
+          {r.by_category.map((c) => (
+            <tr key={c.category}>
+              <th scope="row">{r.categories[c.category]}</th>
+              <td>{c.ratings.toLocaleString('en-US')}</td>
+              <td>{c.specific_agreement === null ? '—' : percent(c.specific_agreement)}</td>
+              <td>{num(c.alpha)}</td>
+              <td>{range(c.bootstrap, 'krippendorff_alpha')}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
 const PAGE = 200;
 
-function Disagreements({ outcome }: { outcome: Outcome }) {
+/** The units where coders differ, with room for the code the team agrees on. The original ratings stay as they are. */
+function Disagreements({ outcome, resolutions, unsaved, saved, onResolve, onSave }: Props) {
   const [shown, setShown] = useState(PAGE);
   const r = outcome.report;
   if (r.disagreements.length === 0) return <p>Coders gave the same rating to every unit they both rated.</p>;
   const text = outcome.units.some((u) => u.text);
+  const categorical = r.by_category.length > 0;
+  const decided = resolutions.filter((x) => x.code).length;
   return (
     <>
+      <p>
+        Discuss each unit, then record the code you agree on and why. The coders' own ratings are kept, and the coefficients always come from them.
+      </p>
+      <div className="saving">
+        <button type="button" className="btn primary" onClick={onSave}>
+          Save agreed codes…
+        </button>
+        <span role="status">
+          {decided.toLocaleString('en-US')} of {r.disagreements.length.toLocaleString('en-US')} resolved.{unsaved ? ' Not saved yet.' : ''} {saved}
+        </span>
+      </div>
       <div className="wide">
         <table className="data">
           <caption>{plural(r.disagreements.length, 'unit')} where coders differ</caption>
@@ -202,18 +267,40 @@ function Disagreements({ outcome }: { outcome: Outcome }) {
                   {c}
                 </th>
               ))}
+              <th scope="col">Agreed code</th>
+              <th scope="col">Reason</th>
             </tr>
           </thead>
           <tbody>
-            {r.disagreements.slice(0, shown).map((d, i) => (
-              <tr key={d.unit}>
-                <th scope="row">{outcome.units[i].id}</th>
-                {text && <td className="words">{outcome.units[i].text}</td>}
-                {d.ratings.map((c, j) => (
-                  <td key={j}>{c === null ? <span className="hint">No rating</span> : r.categories[c]}</td>
-                ))}
-              </tr>
-            ))}
+            {r.disagreements.slice(0, shown).map((d, i) => {
+              const { id } = outcome.units[i];
+              const now = resolutions[i];
+              const options = now.code && !r.categories.includes(now.code) ? [...r.categories, now.code] : r.categories;
+              return (
+                <tr key={d.unit}>
+                  <th scope="row">{id}</th>
+                  {text && <td className="words">{outcome.units[i].text}</td>}
+                  {d.ratings.map((c, j) => (
+                    <td key={j}>{c === null ? <span className="hint">No rating</span> : r.categories[c]}</td>
+                  ))}
+                  <td className="agreed">
+                    {categorical ? (
+                      <select aria-label={`Agreed code for unit ${id}`} value={now.code} onChange={(e) => onResolve(i, { ...now, code: e.target.value })}>
+                        <option value="">Not decided</option>
+                        {options.map((c) => (
+                          <option key={c}>{c}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input aria-label={`Agreed rating for unit ${id}`} inputMode="decimal" value={now.code} onChange={(e) => onResolve(i, { ...now, code: e.target.value })} />
+                    )}
+                  </td>
+                  <td className="reason">
+                    <input aria-label={`Reason for unit ${id}`} value={now.reason} onChange={(e) => onResolve(i, { ...now, reason: e.target.value })} />
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>

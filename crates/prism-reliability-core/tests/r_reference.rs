@@ -1,6 +1,7 @@
-//! Every coefficient against R (irr, irrCAC and vcd; see `reference/make_reference.R`): point estimates and standard
+//! Every coefficient against R (irr, irrCAC, psych and vcd; see `reference/make_reference.R`): point estimates and standard
 //! errors to six decimal places, bootstrap intervals within bootstrap error at ten thousand resamples.
 
+use prism_reliability_core::plan::{units_needed, Plan};
 use prism_reliability_core::{analyze, Coefficient, Measurement, Rating, Request, Settings, Unit, Value, FORMAT};
 use serde_json::Value as Json;
 
@@ -52,7 +53,7 @@ fn point_estimates_agree_with_irr_and_irrcac_to_six_places() {
             compared += 1;
         }
     }
-    assert_eq!(compared, 51);
+    assert_eq!(compared, 72);
 }
 
 #[test]
@@ -89,7 +90,14 @@ fn bootstrap_intervals_agree_with_r_within_bootstrap_error() {
             let got = find(&report.values, key).bootstrap.unwrap();
             // A 2.5% quantile of 10,000 near-normal draws has a standard error of about 0.027 standard deviations, and
             // the difference between two such quantiles 0.038. Four of those is 0.15.
-            let allowed = 0.15 * expected["sd"].as_f64().unwrap();
+            let mut allowed = 0.15 * expected["sd"].as_f64().unwrap();
+            if key == "gwet_ac1" {
+                // AC1's chance agreement barely moves between resamples, so its values fall in clumps one unit's agreement
+                // apart, and a quantile at the edge of a clump can land on either side of the gap.
+                let v = find(&report.values, key);
+                let above_chance = (1.0 - report.values[0].value.unwrap()) / (1.0 - v.value.unwrap());
+                allowed += 1.0 / (v.units as f64 * above_chance);
+            }
             for (what, x) in [("low", got.low), ("high", got.high)] {
                 let y = expected[what].as_f64().unwrap();
                 assert!((x - y).abs() < allowed, "{} {key} {what}: {x}, R gives {y} (allowed {allowed})", case["name"]);
@@ -97,7 +105,66 @@ fn bootstrap_intervals_agree_with_r_within_bootstrap_error() {
             }
         }
     }
-    assert_eq!(compared, 24);
+    assert_eq!(compared, 40);
+}
+
+#[test]
+fn intraclass_correlations_and_their_intervals_agree_with_irr_and_psych() {
+    let (cases, irr, vcd) = (read("cases.json"), read("irr.json"), read("vcd.json"));
+    let mut compared = 0;
+    for expected in irr["cases"].as_array().unwrap().iter().filter(|c| !c["icc"].is_null()) {
+        let report = analyze(&request(named(&cases, &expected["name"]).unwrap(), 0)).unwrap();
+        for (key, e) in expected["icc"].as_object().unwrap() {
+            let got = find(&report.values, key);
+            let i = got.formula.unwrap();
+            // The script says why these limits come from psych.
+            let limits = if key == "icc2k" { named(&vcd["icc2k"], &expected["name"]).unwrap() } else { e };
+            for (what, x, y) in [("value", got.value.unwrap(), &e["value"]), ("low", i.low, &limits["low"]), ("high", i.high, &limits["high"])] {
+                let y = y.as_f64().unwrap();
+                assert!((x - y).abs() < SIX_PLACES, "{} {key} {what}: {x}, R gives {y}", expected["name"]);
+                compared += 1;
+            }
+        }
+    }
+    assert_eq!(compared, 144);
+}
+
+#[test]
+fn each_category_agrees_with_irr_to_six_places() {
+    let (cases, irr) = (read("cases.json"), read("irr.json"));
+    let mut compared = 0;
+    for expected in irr["cases"].as_array().unwrap().iter().filter(|c| !c["by_category"].is_null()) {
+        let report = analyze(&request(named(&cases, &expected["name"]).unwrap(), 0)).unwrap();
+        for e in expected["by_category"].as_array().unwrap() {
+            let got = &report.by_category[e["category"].as_u64().unwrap() as usize - 1];
+            for (x, y) in [(got.alpha, &e["alpha"]), (got.specific_agreement, &e["specific"])] {
+                let (x, y) = (x.unwrap(), y.as_f64().unwrap());
+                assert!((x - y).abs() < SIX_PLACES, "{} category {}: {x}, R gives {y}", expected["name"], e["category"]);
+                compared += 1;
+            }
+        }
+    }
+    assert_eq!(compared, 98);
+}
+
+#[test]
+fn the_planner_agrees_with_vcds_large_sample_standard_error() {
+    for p in read("vcd.json")["plans"].as_array().unwrap() {
+        let shares: Vec<f64> = p["shares"].as_array().unwrap().iter().map(|s| s.as_f64().unwrap()).collect();
+        let plan = Plan { expected: p["expected"].as_f64().unwrap(), shares, width: p["width"].as_f64().unwrap(), confidence: 0.95 };
+        assert_eq!(units_needed(&plan).unwrap().units, p["units"].as_f64().unwrap().ceil() as usize, "{p}");
+    }
+}
+
+#[test]
+fn published_intraclass_correlations() {
+    let cases = read("cases.json");
+    // Shrout and Fleiss (1979), table 4.
+    let report = analyze(&request(named(&cases, &Json::from("published: Shrout and Fleiss")).unwrap(), 0)).unwrap();
+    for (key, published) in [("icc11", 0.17), ("icc21", 0.29), ("icc31", 0.71), ("icc1k", 0.44), ("icc2k", 0.62), ("icc3k", 0.91)] {
+        let got = find(&report.values, key).value.unwrap();
+        assert!((got - published).abs() < 0.005, "{key}: {got}, published {published}");
+    }
 }
 
 #[test]

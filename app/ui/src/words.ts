@@ -1,6 +1,6 @@
 // The words and number formats the screens share.
 
-import type { Coefficient, Measurement, Pair, Report } from './types';
+import type { Coefficient, Interval, Measurement, Pair, Report, Value } from './types';
 
 export const LEVELS: Record<Measurement, { name: string; hint: string }> = {
   nominal: { name: 'Nominal', hint: 'Categories with no order, such as themes or topics.' },
@@ -38,14 +38,55 @@ export const COEFFICIENTS: Record<Coefficient, { name: string; about: string }> 
     name: "Krippendorff's alpha",
     about: 'Agreement beyond chance for any number of coders and any level of measurement. It uses every unit with at least two ratings, so missing ratings are allowed.',
   },
+  gwet_ac1: {
+    name: "Gwet's AC1",
+    about: 'Agreement beyond chance for any number of coders. It holds steady when one category covers most units, where kappa and alpha can drop sharply. It counts every category listed in the setup, used or not.',
+  },
+  gwet_ac2_linear: {
+    name: "Gwet's AC2 (linear)",
+    about: "Gwet's coefficient for ordered categories. A disagreement counts in proportion to how many steps apart the ratings are.",
+  },
+  gwet_ac2_quadratic: {
+    name: "Gwet's AC2 (quadratic)",
+    about: "Gwet's coefficient for ordered categories. Large disagreements count much more than near misses.",
+  },
+  icc11: {
+    name: 'ICC(1,1): one-way random, single rater',
+    about: 'How far one rating can be trusted when each unit was rated by different people.',
+  },
+  icc21: {
+    name: 'ICC(2,1): two-way random, absolute agreement, single rater',
+    about: 'How closely single ratings match when the same raters rated every unit and stand for other raters like them. A rater who scores everyone higher counts as disagreeing.',
+  },
+  icc31: {
+    name: 'ICC(3,1): two-way mixed, consistency, single rater',
+    about: 'How consistently single ratings order the units when these raters are the only ones of interest. A rater who scores everyone higher does not lower it.',
+  },
+  icc1k: {
+    name: 'ICC(1,k): one-way random, average of raters',
+    about: 'As ICC(1,1), for the average of all the ratings of a unit. Use it only when that average is what you analyze.',
+  },
+  icc2k: {
+    name: 'ICC(2,k): two-way random, absolute agreement, average of raters',
+    about: 'As ICC(2,1), for the average of all the raters. Use it only when that average is what you analyze.',
+  },
+  icc3k: {
+    name: 'ICC(3,k): two-way mixed, consistency, average of raters',
+    about: 'As ICC(3,1), for the average of all the raters. Use it only when that average is what you analyze.',
+  },
 };
+
+const isIcc = (c: Coefficient) => c.startsWith('icc');
+
+/** The interval to report: the F-based one for an intraclass correlation, and the bootstrap one for the rest. */
+export const reported = (v: Value): Interval | null => (isIcc(v.coefficient) ? (v.formula ?? v.bootstrap) : v.bootstrap);
 
 /** The coefficients that can lead a write-up, for a level and number of coders. The first is the default. */
 export function leading(level: Measurement, coders: number): Coefficient[] {
   const two = coders === 2;
-  if (level === 'nominal') return two ? ['krippendorff_alpha', 'cohen_kappa', 'scott_pi'] : ['krippendorff_alpha', 'fleiss_kappa'];
-  if (level === 'ordinal' && two) return ['krippendorff_alpha', 'kappa_linear', 'kappa_quadratic'];
-  return ['krippendorff_alpha'];
+  if (level === 'nominal') return two ? ['krippendorff_alpha', 'cohen_kappa', 'scott_pi', 'gwet_ac1'] : ['krippendorff_alpha', 'fleiss_kappa', 'gwet_ac1'];
+  if (level === 'ordinal') return ['krippendorff_alpha', ...(two ? (['kappa_linear', 'kappa_quadratic'] as const) : []), 'gwet_ac2_linear', 'gwet_ac2_quadratic'];
+  return ['krippendorff_alpha', 'icc21', 'icc2k', 'icc31', 'icc3k', 'icc11', 'icc1k'];
 }
 
 /** Three decimals on screen, with a true minus sign. */
@@ -70,6 +111,25 @@ export function commonest(p: Pair): { first: number; second: number; units: numb
     }),
   );
   return best;
+}
+
+/** The category told apart from the rest least well, or null when none stands out. */
+export function weakest(r: Report): Report['by_category'][number] | null {
+  const known = r.by_category.filter((c) => c.alpha !== null).sort((a, b) => a.alpha! - b.alpha!);
+  return known.length > 1 && known[1].alpha! - known[0].alpha! > 1e-9 ? known[0] : null;
+}
+
+/** Percentages typed with commas, as shares of 1. Null when one of them is not a number. */
+export function sharesFrom(typed: string): number[] | null {
+  const parts = typed.split(',').map((s) => s.replace('%', '').trim()).filter(Boolean).map(Number);
+  return parts.length > 0 && parts.every(Number.isFinite) ? parts.map((x) => x / 100) : null;
+}
+
+/** Each category's share of the ratings, as percentages to put in the planner. Unused categories are left out. */
+export function sharesIn(r: Report): string | null {
+  const used = r.by_category.map((c) => c.ratings).filter((n) => n > 0);
+  const all = used.reduce((a, b) => a + b, 0);
+  return used.length > 1 ? used.map((n) => String(Math.round((n / all) * 1000) / 10)).join(', ') : null;
 }
 
 /** Why percent agreement is high while a corrected coefficient is low. */

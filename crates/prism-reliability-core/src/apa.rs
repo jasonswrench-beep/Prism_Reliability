@@ -35,14 +35,18 @@ fn capital(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-fn name_and_symbol(c: Coefficient, m: Measurement) -> (String, &'static str) {
-    let level = match m {
+fn name_and_symbol(c: Coefficient, r: &Report) -> (String, String) {
+    let level = match r.measurement {
         Measurement::Nominal => "nominal",
         Measurement::Ordinal => "ordinal",
         Measurement::Interval => "interval",
         Measurement::Ratio => "ratio",
     };
-    match c {
+    let icc = |model: &str, what: &str| format!("The intraclass correlation for {what} ({model})");
+    let average = format!("the average of {} raters", count(r.coders.len()));
+    let absolute = "two-way random effects, absolute agreement";
+    let consistent = "two-way mixed effects, consistency";
+    let (name, symbol) = match c {
         Coefficient::PercentAgreement => ("Percent agreement".into(), "="),
         Coefficient::CohenKappa => ("Cohen's kappa".into(), "κ"),
         Coefficient::KappaLinear => ("Cohen's kappa with linear weights".into(), "κw"),
@@ -50,14 +54,25 @@ fn name_and_symbol(c: Coefficient, m: Measurement) -> (String, &'static str) {
         Coefficient::ScottPi => ("Scott's pi".into(), "π"),
         Coefficient::FleissKappa => ("Fleiss' kappa".into(), "κ"),
         Coefficient::KrippendorffAlpha => (format!("Krippendorff's alpha for {level} data"), "α"),
-    }
+        Coefficient::GwetAc1 => ("Gwet's first-order agreement coefficient".into(), "AC1"),
+        Coefficient::GwetAc2Linear => ("Gwet's second-order agreement coefficient with linear weights".into(), "AC2"),
+        Coefficient::GwetAc2Quadratic => ("Gwet's second-order agreement coefficient with quadratic weights".into(), "AC2"),
+        Coefficient::Icc11 => (icc("one-way random effects", "a single rater"), "ICC(1,1)"),
+        Coefficient::Icc21 => (icc(absolute, "a single rater"), "ICC(2,1)"),
+        Coefficient::Icc31 => (icc(consistent, "a single rater"), "ICC(3,1)"),
+        Coefficient::Icc1k => (icc("one-way random effects", &average), "ICC(1,k)"),
+        Coefficient::Icc2k => (icc(absolute, &average), "ICC(2,k)"),
+        Coefficient::Icc3k => (icc(consistent, &average), "ICC(3,k)"),
+    };
+    // The k of an averaged form is reported as the number of raters.
+    (name, symbol.replace('k', &r.coders.len().to_string()))
 }
 
 /// Which units a coefficient could use.
 fn units_used(v: &Value, r: &Report) -> String {
     let rule = match v.coefficient {
-        Coefficient::KrippendorffAlpha | Coefficient::ScottPi | Coefficient::PercentAgreement => "with at least two ratings",
-        Coefficient::FleissKappa => "rated by every coder",
+        Coefficient::KrippendorffAlpha | Coefficient::ScottPi | Coefficient::PercentAgreement | Coefficient::GwetAc1 | Coefficient::GwetAc2Linear | Coefficient::GwetAc2Quadratic => "with at least two ratings",
+        _ if r.coders.len() > 2 => "rated by every coder",
         _ => "rated by both coders",
     };
     format!("the {} units {rule} (of {})", count(v.units), count(r.units))
@@ -70,7 +85,7 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
         return Err("Percent agreement is reported beside another coefficient, never alone, because it ignores agreement by chance.".into());
     }
     let v = r.values.iter().find(|v| v.coefficient == main).ok_or("That coefficient does not suit this data.")?;
-    let (name, symbol) = name_and_symbol(main, r.measurement);
+    let (name, symbol) = name_and_symbol(main, r);
     let Some(value) = v.value else {
         return Err(format!("{name} is undefined here. {}", v.undefined_because.as_deref().unwrap_or_default()));
     };
@@ -81,21 +96,25 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
     }
     p += &format!("{name} was {symbol}\u{a0}=\u{a0}{}", number(value));
     let level = format!("{}", (settings.confidence * 1000.0).round() / 10.0);
-    if let Some(i) = &v.bootstrap {
+    if let Some(i) = v.interval() {
         p += &format!(", {level}% CI [{}, {}]", number(i.low), number(i.high));
     }
     if v.units < r.units {
         p += &format!(", based on {}", units_used(v, r));
     }
     p += ". ";
-    if let Some(a) = r.values.iter().find(|v| v.coefficient == Coefficient::PercentAgreement).and_then(|v| v.value) {
+    // Measured numbers seldom match exactly, so the share that do says nothing.
+    let categorical = matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal);
+    if let Some(a) = r.values.iter().find(|v| categorical && v.coefficient == Coefficient::PercentAgreement).and_then(|v| v.value) {
         let how = if r.coders.len() > 2 { "Average pairwise percent agreement" } else { "Percent agreement" };
         p += &format!("{how} was {:.1}%. ", a * 100.0);
     }
     if let Some((c, band)) = convention.and_then(|c| Some((c, c.describe(value)?))) {
         p += &format!("By the convention of {}, this value is described as \"{}.\" ", c.cite, band.label);
     }
-    if v.bootstrap.is_some() {
+    if main.is_icc() && v.formula.is_some() {
+        p += "The confidence interval is based on the F distribution. ";
+    } else if v.interval().is_some() {
         p += &format!("The confidence interval is a percentile bootstrap interval from {} resamples of units. ", count(settings.replications));
     }
     p += &format!("Results were computed with Prism Reliability (Version {}).", r.version);

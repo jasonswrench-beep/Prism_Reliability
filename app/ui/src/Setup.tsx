@@ -11,7 +11,7 @@ export interface Choices {
   /** Missing codes as typed, separated by commas. */
   missing: string;
   level: Measurement;
-  /** The ordinal scale from lowest to highest. */
+  /** The categories of the scheme, from lowest to highest for an ordinal scale. */
   categories: string[] | null;
   /** The categories in the data. Any other in `categories` was added by the user. */
   found?: string[];
@@ -116,7 +116,7 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
             <Radio key={l} name={`${id}level`} checked={c.level === l} label={LEVELS[l].name} hint={LEVELS[l].hint} onPick={() => onChange({ level: l })} />
           ))}
         </fieldset>
-        {c.level === 'ordinal' && c.categories && <Scale categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
+        {(c.level === 'ordinal' || c.level === 'nominal') && c.categories && <Scale key={c.level} ordered={c.level === 'ordinal'} categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
         <label className="field">
           Confidence interval
           <select value={c.settings.confidence} onChange={(e) => onChange({ settings: { ...c.settings, confidence: Number(e.target.value) } })}>
@@ -155,8 +155,8 @@ function Radio({ name, checked, label, hint, onPick }: { name: string; checked: 
   );
 }
 
-/** The ordinal scale, put in order with buttons so it works by keyboard. */
-function Scale({ categories, found, onChange }: { categories: string[]; found: string[]; onChange: (c: string[]) => void }) {
+/** The categories. An ordinal scale is put in order with buttons, so it works by keyboard. */
+function Scale({ ordered, categories, found, onChange }: { ordered: boolean; categories: string[]; found: string[]; onChange: (c: string[]) => void }) {
   const [added, setAdded] = useState('');
   const [said, setSaid] = useState('');
   const move = (i: number, by: number) => {
@@ -172,19 +172,23 @@ function Scale({ categories, found, onChange }: { categories: string[]; found: s
     setSaid(`${name} added at the end.`);
     setAdded('');
   };
-  return (
+  const body = (
     <fieldset className="scale">
-      <legend>Order, from lowest to highest</legend>
+      <legend className={ordered ? undefined : 'sr'}>{ordered ? 'Order, from lowest to highest' : 'Categories'}</legend>
       <ol>
         {categories.map((name, i) => (
           <li key={name}>
             <span className="name">{name}</span>
-            <button type="button" className="small" aria-label={`Move ${name} lower`} aria-disabled={i === 0} onClick={() => i > 0 && move(i, -1)}>
-              ↑
-            </button>
-            <button type="button" className="small" aria-label={`Move ${name} higher`} aria-disabled={i === categories.length - 1} onClick={() => i < categories.length - 1 && move(i, 1)}>
-              ↓
-            </button>
+            {ordered && (
+              <>
+                <button type="button" className="small" aria-label={`Move ${name} lower`} aria-disabled={i === 0} onClick={() => i > 0 && move(i, -1)}>
+                  ↑
+                </button>
+                <button type="button" className="small" aria-label={`Move ${name} higher`} aria-disabled={i === categories.length - 1} onClick={() => i < categories.length - 1 && move(i, 1)}>
+                  ↓
+                </button>
+              </>
+            )}
             {!found.includes(name) && (
               <button type="button" className="small" aria-label={`Remove ${name}`} onClick={() => onChange(categories.filter((x) => x !== name))}>
                 ×
@@ -199,10 +203,17 @@ function Scale({ categories, found, onChange }: { categories: string[]; found: s
           Add
         </button>
       </div>
-      <p className="hint">Weighted kappa counts the steps between categories, so include any that nobody used.</p>
+      <p className="hint">{ordered ? 'Weighted coefficients count the steps between categories, so include any that nobody used.' : "Gwet's AC1 depends on how many categories the scheme has, so include any that nobody used."}</p>
       <span className="sr" aria-live="polite">
         {said}
       </span>
     </fieldset>
+  );
+  if (ordered) return body;
+  return (
+    <details>
+      <summary>Categories ({categories.length})</summary>
+      {body}
+    </details>
   );
 }

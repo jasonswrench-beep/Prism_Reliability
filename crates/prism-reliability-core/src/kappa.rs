@@ -8,6 +8,18 @@ pub enum Weights {
     Quadratic,
 }
 
+impl Weights {
+    /// Credit for a pair of categories, by their positions in a scale of `k`: 1 for a match, 0 for the farthest apart.
+    pub(crate) fn between(self, a: usize, b: usize, k: usize) -> f64 {
+        let d = a.abs_diff(b) as f64 / (k as f64 - 1.0).max(1.0);
+        match self {
+            Weights::None => f64::from(u8::from(a == b)),
+            Weights::Linear => 1.0 - d,
+            Weights::Quadratic => 1.0 - d * d,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kappa {
     pub value: f64,
@@ -24,14 +36,7 @@ pub fn kappa(table: &[Vec<f64>], weights: Weights) -> Option<Kappa> {
     if n == 0.0 {
         return None;
     }
-    let weight = |i: usize, j: usize| -> f64 {
-        let d = i.abs_diff(j) as f64 / (k as f64 - 1.0).max(1.0);
-        match weights {
-            Weights::None => f64::from(u8::from(i == j)),
-            Weights::Linear => 1.0 - d,
-            Weights::Quadratic => 1.0 - d * d,
-        }
-    };
+    let weight = |i, j| weights.between(i, j, k);
     let rows: Vec<f64> = table.iter().map(|r| r.iter().sum::<f64>() / n).collect();
     let cols: Vec<f64> = (0..k).map(|j| table.iter().map(|r| r[j]).sum::<f64>() / n).collect();
     let cells = || (0..k).flat_map(|i| (0..k).map(move |j| (i, j)));

@@ -34,7 +34,7 @@ fn a_known_table_with_its_confusion_and_disagreements() {
     assert!((get(Coefficient::PercentAgreement).value.unwrap() - 0.7).abs() < 1e-12);
     let kappa = get(Coefficient::CohenKappa);
     assert!((kappa.value.unwrap() - 0.4).abs() < 1e-12);
-    assert!(kappa.asymptotic.is_some() && kappa.bootstrap.is_some());
+    assert!(kappa.formula.is_some() && kappa.bootstrap.is_some());
     assert_eq!(r.categories, ["no", "yes"]);
     assert_eq!(r.pairs[0].confusion, [[15, 10], [5, 20]]);
     assert_eq!(r.disagreements.len(), 15);
@@ -132,4 +132,87 @@ fn the_apa_paragraph_names_what_the_specification_asks_for() {
     assert!(apa::paragraph(&r, &q.settings, Coefficient::PercentAgreement, None).unwrap_err().contains("never alone"));
     let flat = two(Measurement::Nominal, &[("a", "a", 5)]);
     assert!(apa::paragraph(&analyze(&flat).unwrap(), &flat.settings, Coefficient::KrippendorffAlpha, None).unwrap_err().contains("undefined"));
+}
+
+#[test]
+fn with_two_categories_each_ones_alpha_is_the_whole_alpha() {
+    let r = analyze(&two(Measurement::Nominal, &[("yes", "yes", 20), ("yes", "no", 5), ("no", "yes", 10), ("no", "no", 15), ("no", "", 3)])).unwrap();
+    let whole = r.values.iter().find(|v| v.coefficient == Coefficient::KrippendorffAlpha).unwrap();
+    for c in &r.by_category {
+        assert!((c.alpha.unwrap() - whole.value.unwrap()).abs() < 1e-12);
+        let (a, b) = (c.bootstrap.as_ref().unwrap(), whole.bootstrap.as_ref().unwrap());
+        assert!((a.low - b.low).abs() < 1e-12 && (a.high - b.high).abs() < 1e-12);
+    }
+    // 20 units where both said yes, among 25 + 30 yes ratings.
+    assert_eq!((r.by_category[1].ratings, r.by_category[0].ratings), (55, 45));
+    assert!((r.by_category[1].specific_agreement.unwrap() - 40.0 / 55.0).abs() < 1e-12);
+}
+
+#[test]
+fn ac1_counts_a_category_nobody_used() {
+    let mut q = two(Measurement::Nominal, &[("a", "a", 8), ("a", "b", 2), ("b", "b", 5)]);
+    let ac1 = |q: &Request| analyze(q).unwrap().values.iter().find(|v| v.coefficient == Coefficient::GwetAc1).unwrap().value.unwrap();
+    let without = ac1(&q);
+    q.categories = Some(vec!["a".into(), "b".into(), "c".into()]);
+    assert!(ac1(&q) > without);
+}
+
+#[test]
+fn intraclass_correlations_at_the_edges() {
+    let icc = |rows: &[&[&str]], c| analyze(&request(Measurement::Interval, rows)).unwrap().values.into_iter().find(|v| v.coefficient == c).unwrap();
+    // Raters who always agree: 1, with no F-based interval.
+    let same = icc(&[&["1.1", "1.1"], &["2.3", "2.3"], &["3.7", "3.7"]], Coefficient::Icc21);
+    assert_eq!((same.value, same.formula.is_none(), same.interval().is_some()), (Some(1.0), true, true));
+    // A rater a constant step above the other is consistent, but does not agree.
+    let step: &[&[&str]] = &[&["1", "2"], &["2", "3"], &["4", "5"]];
+    assert!((icc(step, Coefficient::Icc31).value.unwrap() - 1.0).abs() < 1e-12);
+    assert!(icc(step, Coefficient::Icc21).value.unwrap() < 0.9);
+    let one = icc(&[&["1", "2"], &["2", ""]], Coefficient::Icc21);
+    assert!(one.value.is_none() && one.undefined_because.unwrap().contains("two units"));
+}
+
+#[test]
+fn the_apa_paragraph_names_the_form_of_an_intraclass_correlation() {
+    use prism_reliability_core::{apa, conventions};
+    let q = request(Measurement::Interval, &[&["9", "2", "5"], &["6", "1", "3"], &["8", "4", "6"], &["7", "1", "2"], &["10", "5", "6"], &["6", "2", ""]]);
+    let r = analyze(&q).unwrap();
+    let p = apa::paragraph(&r, &q.settings, Coefficient::Icc2k, conventions::default_for(Coefficient::Icc2k).as_ref()).unwrap();
+    assert!(p.contains("The intraclass correlation for the average of three raters (two-way random effects, absolute agreement) was ICC(2,3)\u{a0}=\u{a0}."), "{p}");
+    assert!(p.contains("based on the five units rated by every coder (of six)") && p.contains("Koo and Li (2016)") && p.contains("based on the F distribution") && !p.contains("ercent agreement"), "{p}");
+}
+
+#[test]
+fn the_planned_number_gives_the_width_asked_for() {
+    use prism_reliability_core::plan::{sample, units_needed, Plan};
+    use prismqda_stats::SplitMix64;
+    // Many samples of the planned size, coded the way the planner supposes. The spread of alpha over them should be the
+    // one planned: 95% of a normal curve within the width.
+    let plan = Plan { expected: 0.7, shares: vec![0.6, 0.3, 0.1], width: 0.2, confidence: 0.95 };
+    let n = units_needed(&plan).unwrap().units;
+    let mut rng = SplitMix64::new(5);
+    let mut draw = |below: usize| rng.below(below);
+    let code = |draw: &mut dyn FnMut(usize) -> usize| match draw(10) { 0..6 => 0, 6..9 => 1, _ => 2 };
+    let alphas: Vec<f64> = (0..4000)
+        .map(|_| {
+            let units: Vec<[usize; 2]> = (0..n).map(|_| { let a = code(&mut draw); [a, if draw(10) < 7 { a } else { code(&mut draw) }] }).collect();
+            prism_reliability_core::alpha::alpha(&units.iter().map(|u| &u[..]).collect::<Vec<_>>(), &[0.0, 1.0, 2.0], Measurement::Nominal).unwrap()
+        })
+        .collect();
+    let mean = alphas.iter().sum::<f64>() / 4000.0;
+    let sd = (alphas.iter().map(|a| (a - mean).powi(2)).sum::<f64>() / 3999.0).sqrt();
+    let width = 2.0 * 1.959964 * sd;
+    assert!((width - 0.2).abs() < 0.01 && (mean - 0.7).abs() < 0.01, "{n} units: width {width}, mean {mean}");
+
+    let bad = |p: Plan, words: &str| assert!(units_needed(&p).unwrap_err().contains(words));
+    bad(Plan { shares: vec![0.5, 0.4], ..plan.clone() }, "90%");
+    bad(Plan { shares: vec![1.0], ..plan.clone() }, "two categories");
+    bad(Plan { expected: 1.0, ..plan.clone() }, "below 1");
+    bad(Plan { width: 0.0, ..plan }, "width");
+
+    let s = sample(50, 20, 9).unwrap();
+    assert!(s.len() == 20 && s.windows(2).all(|w| w[0] < w[1]) && s[19] < 50);
+    assert_eq!(s, sample(50, 20, 9).unwrap());
+    assert_ne!(s, sample(50, 20, 10).unwrap());
+    assert_eq!(sample(3, 3, 1).unwrap(), [0, 1, 2]);
+    assert!(sample(3, 4, 1).is_err() && sample(3, 0, 1).is_err());
 }

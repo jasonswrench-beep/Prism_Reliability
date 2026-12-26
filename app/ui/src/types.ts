@@ -1,7 +1,8 @@
 // What passes between the window and the program (app/src-tauri/src/main.rs).
 
 export type Measurement = 'nominal' | 'ordinal' | 'interval' | 'ratio';
-export type Coefficient = 'percent_agreement' | 'cohen_kappa' | 'kappa_linear' | 'kappa_quadratic' | 'scott_pi' | 'fleiss_kappa' | 'krippendorff_alpha';
+export type Coefficient = 'percent_agreement' | 'cohen_kappa' | 'kappa_linear' | 'kappa_quadratic' | 'scott_pi' | 'fleiss_kappa'
+  | 'krippendorff_alpha' | 'gwet_ac1' | 'gwet_ac2_linear' | 'gwet_ac2_quadratic' | 'icc11' | 'icc21' | 'icc31' | 'icc1k' | 'icc2k' | 'icc3k';
 
 export type Layout = { kind: 'matrix'; coders: number[] } | { kind: 'long'; coder: number; rating: number };
 
@@ -17,6 +18,8 @@ export interface Mapping {
   layout: Layout;
   unit: number | null;
   text: number | null;
+  agreed: number | null;
+  reason: number | null;
   missing: string[];
   measurement: Measurement;
   categories: string[] | null;
@@ -61,7 +64,8 @@ export interface Value {
   units: number;
   bootstrap: Interval | null;
   undefined_resamples: number;
-  asymptotic: Interval | null;
+  /** From the asymptotic standard error for a kappa, or the F distribution for an intraclass correlation. */
+  formula: Interval | null;
   standard_error: number | null;
 }
 
@@ -82,6 +86,7 @@ export interface Report {
   units: number;
   units_compared: number;
   values: Value[];
+  by_category: { category: number; ratings: number; specific_agreement: number | null; alpha: number | null; bootstrap: Interval | null }[];
   pairs: Pair[];
   disagreements: { unit: number; ratings: (number | null)[] }[];
   warning: null | {
@@ -96,9 +101,29 @@ export interface Report {
 
 type Result = { Ok: string } | { Err: string };
 
+/** The code a team agreed on for a unit, and why. Empty where nothing was entered. */
+export interface Resolution {
+  code: string;
+  reason: string;
+}
+
+export interface Needed {
+  units: number;
+  in_rarest: number;
+}
+
+export interface UnitList {
+  name: string;
+  path: string;
+  sheet: string | null;
+  sheets: string[];
+  rows: number;
+  notes: string[];
+}
+
 export interface Outcome {
   report: Report;
-  units: { id: string; text: string | null }[];
+  units: { id: string; text: string | null; resolution: Resolution }[];
   conventions: { coefficient: Coefficient; label: string; cite: string; citation: string }[];
   paragraphs: { coefficient: Coefficient; plain: Result; described: Result }[];
 }

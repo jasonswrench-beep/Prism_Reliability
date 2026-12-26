@@ -34,6 +34,13 @@ pub fn read(name: &str, bytes: &[u8], sheet: Option<&str>) -> Result<Table, Stri
     }
 }
 
+/// The table as a CSV file that Excel also reads as UTF-8.
+pub fn to_csv(t: &Table) -> Result<Vec<u8>, String> {
+    let mut w = csv::Writer::from_writer("\u{feff}".as_bytes().to_vec());
+    std::iter::once(&t.columns).chain(&t.rows).try_for_each(|r| w.write_record(r)).map_err(|e| e.to_string())?;
+    w.into_inner().map_err(|e| e.to_string())
+}
+
 fn text(bytes: &[u8], tabs: bool) -> Result<Table, String> {
     let mut notes = Vec::new();
     let decoded = match encoding_rs::Encoding::for_bom(bytes) {

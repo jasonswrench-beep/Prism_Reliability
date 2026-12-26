@@ -5,15 +5,19 @@
 //! over coded data (PrismStatistics, PrismQDA) use the same door.
 //!
 //! The nominal coefficients come from `prismqda-stats`, which PrismQDA and PrismStatistics also use. Weighted kappa and
-//! Krippendorff's alpha for ordinal, interval and ratio data are here.
+//! Krippendorff's alpha for ordinal, interval and ratio data are here, with Gwet's
+//! coefficients and the intraclass correlations. [`plan`] works out how many units to double-code and draws them.
 
 pub mod alpha;
 pub mod apa;
 pub mod bootstrap;
 pub mod conventions;
+pub mod gwet;
+pub mod icc;
 mod input;
 pub mod kappa;
+pub mod plan;
 mod report;
 
 pub use input::{categories, Measurement, Rating, Request, Settings, Unit, FORMAT};
-pub use report::{analyze, Cause, Coefficient, Disagreement, HighAgreementLowKappa, Interval, Pair, PairValue, Report, Value};
+pub use report::{analyze, CategoryValue, Cause, Coefficient, Disagreement, HighAgreementLowKappa, Interval, Pair, PairValue, Report, Value};

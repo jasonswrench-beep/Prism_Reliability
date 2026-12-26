@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assign, columnsFrom, rolesOf } from './roles';
 import type { Mapping, Pair, Report } from './types';
-import { commonest, explainWarning, leading, num, percent } from './words';
+import { commonest, explainWarning, leading, num, percent, sharesFrom, sharesIn, weakest } from './words';
 
-const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1 } as Mapping;
+const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null } as Mapping;
 
 test('roles and columns say the same thing', () => {
   const roles = rolesOf(mapping, 5);
   assert.deepEqual(roles, ['unit', 'text', 'ratings', 'ratings', 'none']);
-  assert.deepEqual(columnsFrom(roles, 'matrix'), { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1 });
+  assert.deepEqual(columnsFrom(roles, 'matrix'), { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null });
 });
 
 test('a role that only one column can hold moves', () => {
@@ -28,9 +28,10 @@ test('numbers read the same everywhere', () => {
 });
 
 test('leading coefficients suit the data', () => {
-  assert.deepEqual(leading('nominal', 3), ['krippendorff_alpha', 'fleiss_kappa']);
-  assert.deepEqual(leading('ordinal', 3), ['krippendorff_alpha']);
+  assert.deepEqual(leading('nominal', 3), ['krippendorff_alpha', 'fleiss_kappa', 'gwet_ac1']);
+  assert.deepEqual(leading('ordinal', 3), ['krippendorff_alpha', 'gwet_ac2_linear', 'gwet_ac2_quadratic']);
   assert.ok(leading('ordinal', 2).includes('kappa_quadratic'));
+  assert.ok(leading('interval', 2).includes('icc2k'));
 });
 
 test('the commonest mix-up and the warning are put in words', () => {
@@ -38,4 +39,20 @@ test('the commonest mix-up and the warning are put in words', () => {
   assert.equal(commonest({ confusion: [[9, 0], [0, 9]] } as Pair), null);
   const r = { categories: ['a', 'b'], warning: { percent_agreement: 0.92, low: ['cohen_kappa', 'krippendorff_alpha'], largest_category: 0, largest_share: 0.94, coder_bias: 0, causes: ['skewed_categories'] } } as unknown as Report;
   assert.match(explainWarning(r)!, /92\.0%, but Cohen's kappa and Krippendorff's alpha are low\. "a" holds 94\.0%/);
+});
+
+test('a saved file of agreed codes keeps its two columns', () => {
+  const m = { ...mapping, agreed: 4, reason: 5 } as Mapping;
+  const roles = rolesOf(m, 6);
+  assert.deepEqual(roles.slice(4), ['agreed', 'reason']);
+  assert.deepEqual(columnsFrom(roles, 'matrix'), { layout: m.layout, unit: 0, text: 1, agreed: 4, reason: 5 });
+});
+
+test('shares go from the data to the planner and back', () => {
+  const r = { by_category: [{ category: 0, ratings: 60, alpha: 0.5 }, { category: 1, ratings: 30, alpha: 0.4 }, { category: 2, ratings: 0, alpha: null }] } as unknown as Report;
+  assert.equal(sharesIn(r), '66.7, 33.3');
+  assert.deepEqual(sharesFrom('60%, 30, 10,'), [0.6, 0.3, 0.1]);
+  assert.equal(sharesFrom('60, x'), null);
+  assert.equal(weakest(r)!.category, 1);
+  assert.equal(weakest({ by_category: [{ alpha: 0.4 }, { alpha: 0.4 }] } as Report), null);
 });

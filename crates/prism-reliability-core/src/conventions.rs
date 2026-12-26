@@ -49,7 +49,7 @@ pub fn krippendorff() -> Convention {
     )
 }
 
-/// The default for Cohen's, weighted, Scott's and Fleiss' coefficients.
+/// The default for Cohen's, weighted, Scott's, Fleiss' and Gwet's coefficients.
 pub fn landis_koch() -> Convention {
     convention(
         "Landis and Koch",
@@ -77,7 +77,8 @@ pub fn default_for(c: crate::Coefficient) -> Option<Convention> {
     match c {
         PercentAgreement => None,
         KrippendorffAlpha => Some(krippendorff()),
-        CohenKappa | KappaLinear | KappaQuadratic | ScottPi | FleissKappa => Some(landis_koch()),
+        CohenKappa | KappaLinear | KappaQuadratic | ScottPi | FleissKappa | GwetAc1 | GwetAc2Linear | GwetAc2Quadratic => Some(landis_koch()),
+        Icc11 | Icc21 | Icc31 | Icc1k | Icc2k | Icc3k => Some(koo_li()),
     }
 }
 

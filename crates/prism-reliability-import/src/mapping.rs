@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use prism_reliability_core::{Measurement, Rating, Request, Settings, Unit, FORMAT};
 use serde::{Deserialize, Serialize};
 
-use crate::Table;
+use crate::{Table, AGREED, REASON};
 
 /// Columns are given by position, since two may share a name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +24,11 @@ pub struct Mapping {
     pub unit: Option<usize>,
     /// The words of the unit, for the disagreement list.
     pub text: Option<usize>,
+    /// The codes the team agreed on for units where coders differed, and why, from a file saved by this program.
+    #[serde(default)]
+    pub agreed: Option<usize>,
+    #[serde(default)]
+    pub reason: Option<usize>,
     /// Entries that mean "no rating", besides an empty cell.
     pub missing: Vec<String>,
     pub measurement: Measurement,
@@ -43,14 +48,17 @@ pub fn suggest(t: &Table) -> Mapping {
     let filled = |j: usize| t.rows.iter().map(move |r| r[j].as_str()).filter(|c| !c.is_empty());
     let distinct = |j: usize| filled(j).collect::<HashSet<_>>().len();
     let unit = find(&["unit", "id", "case", "item", "segment", "excerpt"]).or_else(|| (distinct(0) == t.rows.len() && t.columns.len() > 2 && !named(0, &["coder", "rater"])).then_some(0));
+    let called = |name: &str| t.columns.iter().position(|c| c.eq_ignore_ascii_case(name));
+    let (agreed, reason) = (called(AGREED), called(REASON));
+    let ours = |j: usize| Some(j) == agreed || Some(j) == reason;
     let average = |j: usize| filled(j).map(str::len).sum::<usize>() / filled(j).count().max(1);
-    let text = (0..t.columns.len()).filter(|&j| Some(j) != unit && average(j) >= 25).max_by_key(|&j| average(j));
+    let text = (0..t.columns.len()).filter(|&j| Some(j) != unit && !ours(j) && average(j) >= 25).max_by_key(|&j| average(j));
 
     // A column simply called "coder" whose names repeat, beside a column of codes, is one row per unit and coder.
     let one_of = |any: &[&str]| (0..t.columns.len()).find(|&j| Some(j) != unit && words(&t.columns[j]).len() == 1 && named(j, any));
     let layout = match (one_of(&["coder", "rater", "observer", "judge"]), one_of(&["code", "rating", "score", "category", "value"])) {
         (Some(coder), Some(rating)) if unit.is_some() && distinct(coder) < t.rows.len() => Layout::Long { coder, rating },
-        _ => Layout::Matrix { coders: (0..t.columns.len()).filter(|&j| Some(j) != unit && Some(j) != text && filled(j).next().is_some()).collect() },
+        _ => Layout::Matrix { coders: (0..t.columns.len()).filter(|&j| Some(j) != unit && Some(j) != text && !ours(j) && filled(j).next().is_some()).collect() },
     };
     let ratings: Vec<usize> = match &layout {
         Layout::Matrix { coders } => coders.clone(),
@@ -60,7 +68,7 @@ pub fn suggest(t: &Table) -> Mapping {
     let found: HashSet<&str> = ratings.iter().flat_map(|&j| filled(j)).filter(|c| !missing.iter().any(|m| m == c)).collect();
     // Many different numbers are measurements. A few could be categories or a scale, which only the user knows.
     let measurement = if found.len() > 10 && found.iter().all(|c| c.parse::<f64>().is_ok_and(f64::is_finite)) { Measurement::Interval } else { Measurement::Nominal };
-    Mapping { layout, unit, text, missing, measurement, categories: None, settings: Settings::default() }
+    Mapping { layout, unit, text, agreed, reason, missing, measurement, categories: None, settings: Settings::default() }
 }
 
 fn check(t: &Table, m: &Mapping) -> Result<(), String> {
@@ -69,7 +77,7 @@ fn check(t: &Table, m: &Mapping) -> Result<(), String> {
         Layout::Long { coder, rating } => vec![*coder, *rating],
     };
     used.extend(m.unit);
-    used.extend(m.text);
+    used.extend([m.text, m.agreed, m.reason].into_iter().flatten());
     if used.iter().any(|j| *j >= t.columns.len()) {
         return Err("A column that was chosen is not in this file.".into());
     }

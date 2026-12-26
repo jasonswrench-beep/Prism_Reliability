@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::alpha::alpha;
 use crate::bootstrap;
+use crate::gwet::gwet;
+use crate::icc::{Icc, Model};
 use crate::input::{code, Coded, Measurement, Request, FORMAT};
 use crate::kappa::{kappa, Kappa, Weights};
 
@@ -18,6 +20,31 @@ pub enum Coefficient {
     ScottPi,
     FleissKappa,
     KrippendorffAlpha,
+    GwetAc1,
+    GwetAc2Linear,
+    GwetAc2Quadratic,
+    /// The intraclass correlations, named by model and by one rater's rating or the average of k.
+    Icc11,
+    Icc21,
+    Icc31,
+    Icc1k,
+    Icc2k,
+    Icc3k,
+}
+
+const ICCS: [(Coefficient, Model, bool); 6] = [
+    (Coefficient::Icc11, Model::OneWay, false),
+    (Coefficient::Icc21, Model::TwoWayRandom, false),
+    (Coefficient::Icc31, Model::TwoWayMixed, false),
+    (Coefficient::Icc1k, Model::OneWay, true),
+    (Coefficient::Icc2k, Model::TwoWayRandom, true),
+    (Coefficient::Icc3k, Model::TwoWayMixed, true),
+];
+
+impl Coefficient {
+    pub fn is_icc(self) -> bool {
+        ICCS.iter().any(|i| i.0 == self)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -38,9 +65,32 @@ pub struct Value {
     pub bootstrap: Option<Interval>,
     /// Resamples where the coefficient was undefined, which the interval leaves out.
     pub undefined_resamples: usize,
-    /// From the asymptotic standard error, for Cohen's and weighted kappa.
-    pub asymptotic: Option<Interval>,
+    /// From a formula: the asymptotic standard error for Cohen's and weighted kappa, the F distribution for intraclass
+    /// correlations.
+    pub formula: Option<Interval>,
     pub standard_error: Option<f64>,
+}
+
+impl Value {
+    /// The interval to report: the F-based one for an intraclass correlation, where that is what readers expect, and the
+    /// bootstrap one for everything else.
+    pub fn interval(&self) -> Option<&Interval> {
+        if self.coefficient.is_icc() { self.formula.as_ref().or(self.bootstrap.as_ref()) } else { self.bootstrap.as_ref() }
+    }
+}
+
+/// How reliably one category is told from all the others.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CategoryValue {
+    /// Its place in [`Report::categories`].
+    pub category: usize,
+    /// How many ratings put a unit in it, among units with at least two ratings.
+    pub ratings: usize,
+    /// When a coder chose it, how often another coder of the same unit did too.
+    pub specific_agreement: Option<f64>,
+    /// Krippendorff's nominal alpha with every other category taken as one.
+    pub alpha: Option<f64>,
+    pub bootstrap: Option<Interval>,
 }
 
 /// Two coders compared, over the units both rated.
@@ -104,6 +154,8 @@ pub struct Report {
     /// Units with at least two ratings.
     pub units_compared: usize,
     pub values: Vec<Value>,
+    /// One for each category, for nominal and ordinal data.
+    pub by_category: Vec<CategoryValue>,
     pub pairs: Vec<Pair>,
     pub disagreements: Vec<Disagreement>,
     pub warning: Option<HighAgreementLowKappa>,
@@ -147,6 +199,22 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
         let picked: Vec<&[usize]> = pick.iter().map(|&i| given[i].as_slice()).collect();
         alpha(&picked, &data.values, r.measurement)
     }));
+    let categorical = matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal);
+    let gwets: &[(Coefficient, Weights)] = match r.measurement {
+        Measurement::Nominal => &[(Coefficient::GwetAc1, Weights::None)],
+        Measurement::Ordinal => &[(Coefficient::GwetAc2Linear, Weights::Linear), (Coefficient::GwetAc2Quadratic, Weights::Quadratic)],
+        _ => &[],
+    };
+    for &(c, w) in gwets {
+        values.push(resampled(r, c, units_compared, |pick| {
+            let picked: Vec<&[usize]> = pick.iter().map(|&i| given[i].as_slice()).collect();
+            gwet(&picked, data.labels.len(), w)
+        }));
+    }
+    if !categorical {
+        values.extend(intraclass(r, &data));
+    }
+    let by_category = if categorical { (0..data.labels.len()).map(|c| one_category(r, &given, c)).collect() } else { Vec::new() };
 
     let disagreements = given
         .iter()
@@ -161,6 +229,7 @@ pub fn analyze(r: &Request) -> Result<Report, String> {
         measurement: r.measurement,
         coders: r.coders.clone(),
         pairs: (0..coders).flat_map(|a| (a + 1..coders).map(move |b| (a, b))).map(|(a, b)| pair(r.measurement, &data, a, b)).collect(),
+        by_category,
         categories: data.labels,
         units: r.units.len(),
         units_compared,
@@ -184,7 +253,7 @@ fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
 
 fn finish(coefficient: Coefficient, value: Option<f64>, units: usize) -> Value {
     let why = if units == 0 { "No unit has the ratings this coefficient needs." } else { "The ratings do not vary enough: agreement above chance cannot be measured when everyone uses one category." };
-    Value { coefficient, value, undefined_because: value.is_none().then(|| why.into()), units, bootstrap: None, undefined_resamples: 0, asymptotic: None, standard_error: None }
+    Value { coefficient, value, undefined_because: value.is_none().then(|| why.into()), units, bootstrap: None, undefined_resamples: 0, formula: None, standard_error: None }
 }
 
 fn resampled(r: &Request, coefficient: Coefficient, units: usize, mut compute: impl FnMut(&[usize]) -> Option<f64>) -> Value {
@@ -234,9 +303,52 @@ fn two_coder_kappa(r: &Request, data: &Coded, coefficient: Coefficient, weights:
     if let Some(Kappa { value, standard_error }) = compute(&all) {
         let reach = norm_quantile(0.5 + r.settings.confidence / 2.0) * standard_error;
         v.standard_error = Some(standard_error);
-        v.asymptotic = Some(Interval { low: (value - reach).max(-1.0), high: (value + reach).min(1.0) });
+        v.formula = Some(Interval { low: (value - reach).max(-1.0), high: (value + reach).min(1.0) });
     }
     v
+}
+
+/// The six intraclass correlations, over the units every coder rated.
+fn intraclass(r: &Request, data: &Coded) -> Vec<Value> {
+    let rows: Vec<Option<Vec<f64>>> = data.units.iter().map(|u| u.iter().map(|c| c.map(|c| data.values[c])).collect()).collect();
+    let table = |pick: &[usize]| Icc::new(&pick.iter().filter_map(|&i| rows[i].as_deref()).collect::<Vec<_>>());
+    let complete = rows.iter().flatten().count();
+    let all = table(&(0..rows.len()).collect::<Vec<_>>());
+    ICCS.iter()
+        .map(|&(c, model, average)| {
+            let mut v = resampled(r, c, complete, |pick| table(pick)?.value(model, average));
+            v.formula = all.as_ref().and_then(|t| t.interval(model, average, r.settings.confidence)).map(|(low, high)| Interval { low, high });
+            if v.value.is_none() && complete > 0 {
+                v.undefined_because = Some("An intraclass correlation needs at least two units that every coder rated, with averages that differ.".into());
+            }
+            v
+        })
+        .collect()
+}
+
+fn one_category(r: &Request, given: &[Vec<usize>], category: usize) -> CategoryValue {
+    // For each unit with two or more ratings: how many it has, how many are this category, and the pairs of one of each,
+    // weighted as alpha weights them.
+    let units: Vec<Option<(f64, f64, f64)>> = given
+        .iter()
+        .map(|u| {
+            let (m, here) = (u.len() as f64, u.iter().filter(|c| **c == category).count() as f64);
+            (u.len() >= 2).then(|| (m, here, here * (m - here) / (m - 1.0)))
+        })
+        .collect();
+    let sums = |pick: &mut dyn Iterator<Item = usize>| pick.filter_map(|i| units[i]).fold((0.0, 0.0, 0.0), |s, u| (s.0 + u.0, s.1 + u.1, s.2 + u.2));
+    let alpha = |(n, here, mixed): (f64, f64, f64)| (here > 0.0 && here < n).then(|| 1.0 - (n - 1.0) * mixed / (here * (n - here)));
+    let all = sums(&mut (0..units.len()));
+    let s = &r.settings;
+    let value = alpha(all);
+    let interval = value.and_then(|_| bootstrap::percentile(units.len(), s.replications, s.seed, s.confidence, |pick| alpha(sums(&mut pick.iter().copied()))));
+    CategoryValue {
+        category,
+        ratings: all.1 as usize,
+        specific_agreement: (all.1 > 0.0).then(|| 1.0 - all.2 / all.1),
+        alpha: value,
+        bootstrap: interval.map(|p| Interval { low: p.low, high: p.high }),
+    }
 }
 
 fn pair(m: Measurement, data: &Coded, a: usize, b: usize) -> Pair {
