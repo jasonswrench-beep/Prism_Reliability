@@ -226,3 +226,10 @@ fn several_codes_in_a_cell_or_on_rows_of_their_own() {
     assert_eq!(again.rows[0], ["1", "Access; Cost", "Access; Cost", "Access; Cost", ""]);
     assert_eq!((suggest(&again).several, resolutions(&again, &suggest(&again))[1].code.as_str()), (m.several, "Cost; Help"));
 }
+
+#[test]
+fn a_column_named_text_is_never_taken_for_a_coder() {
+    let t = read("t.csv", b"unit,text,Ada,Ben\n1,Fine,a,b\n2,Good,a,a\n", None).unwrap();
+    let m = suggest(&t);
+    assert_eq!((m.text, m.layout), (Some(1), Layout::Matrix { coders: vec![2, 3] }));
+}

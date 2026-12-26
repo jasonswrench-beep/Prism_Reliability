@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { assign, columnsFrom, rolesOf } from './roles';
 import type { Mapping, Pair, Report } from './types';
-import { commonest, explainWarning, leading, num, percent, sharesFrom, sharesIn, unknown, weakest } from './words';
+import { commonest, leading, num, percent, sharesFrom, sharesIn, signed, today, unknown, weakest } from './words';
 
 const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null } as Mapping;
 
@@ -34,11 +34,9 @@ test('leading coefficients suit the data', () => {
   assert.ok(leading('interval', 2).includes('icc2k'));
 });
 
-test('the commonest mix-up and the warning are put in words', () => {
+test('the commonest mix-up is found', () => {
   assert.deepEqual(commonest({ confusion: [[9, 1], [3, 9]] } as Pair), { first: 1, second: 0, units: 3 });
   assert.equal(commonest({ confusion: [[9, 0], [0, 9]] } as Pair), null);
-  const r = { categories: ['a', 'b'], warning: { percent_agreement: 0.92, low: ['cohen_kappa', 'krippendorff_alpha'], largest_category: 0, largest_share: 0.94, coder_bias: 0, causes: ['skewed_categories'] } } as unknown as Report;
-  assert.match(explainWarning(r)!, /92\.0%, but Cohen's kappa and Krippendorff's alpha are low\. "a" holds 94\.0%/);
 });
 
 test('a saved file of agreed codes keeps its two columns', () => {
@@ -62,4 +60,9 @@ test('several codes on a unit', () => {
   assert.deepEqual(unknown('Cost; Acess;', ['Access', 'Cost']), ['Acess']);
   assert.equal(sharesIn({ several: true, by_category: [{ ratings: 3 }, { ratings: 4 }] } as Report), null);
   assert.deepEqual(columnsFrom([], 'prism_qda', true), { layout: { kind: 'prism_qda', overlapping: true }, unit: null, text: null, agreed: null, reason: null });
+});
+
+test('changes carry their sign and days sort as text', () => {
+  assert.deepEqual([signed(0.2144), signed(-0.05), signed(0.0001), signed(0)], ['+0.214', '−0.050', '0.000', '0.000']);
+  assert.match(today(), /^\d{4}-\d\d-\d\d$/);
 });

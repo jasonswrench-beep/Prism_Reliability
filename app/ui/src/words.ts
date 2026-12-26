@@ -151,18 +151,13 @@ export function sharesIn(r: Report): string | null {
   return used.length > 1 ? used.map((n) => String(Math.round((n / all) * 1000) / 10)).join(', ') : null;
 }
 
-/** Why percent agreement is high while a corrected coefficient is low. */
-export function explainWarning(r: Report): string | null {
-  const w = r.warning;
-  if (!w) return null;
-  const names = w.low.map((c) => COEFFICIENTS[c].name);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
-  const causes = w.causes.map((c) =>
-    c === 'skewed_categories'
-      ? `"${r.categories[w.largest_category]}" holds ${percent(w.largest_share)} of all ratings, so coders would often agree by chance alone.`
-      : `Coders used the categories at different rates (a difference of up to ${percent(w.coder_bias)}), which points to different readings of the codebook.`,
-  );
-  return `Percent agreement is ${percent(w.percent_agreement)}, but ${list} ${names.length > 1 ? 'are' : 'is'} low. ${causes.join(' ')}`;
+/** A change, with its sign. */
+export const signed = (x: number) => (x > 0 && num(x) !== '0.000' ? `+${num(x)}` : num(x));
+
+/** Today here, as 2026-12-26. */
+export function today(): string {
+  const d = new Date();
+  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
 }
 
 /** The codes typed for a unit that nobody used, which may be misspelled. */

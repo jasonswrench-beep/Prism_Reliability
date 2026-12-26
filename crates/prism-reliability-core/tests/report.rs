@@ -1,6 +1,6 @@
 //! What a report says beyond the coefficients, and what a request may contain.
 
-use prism_reliability_core::{analyze, apa, Cause, Coefficient, Measurement, Rating, Request, Settings, Unit, FORMAT};
+use prism_reliability_core::{analyze, apa, drift, Cause, Coefficient, Measurement, Rating, Request, Settings, Unit, FORMAT};
 
 fn request(measurement: Measurement, rows: &[&[&str]]) -> Request {
     Request {
@@ -265,4 +265,38 @@ fn a_correlation_is_never_the_result() {
     let value = |c| report.values.iter().find(|v| v.coefficient == c).unwrap().value.unwrap();
     assert!((value(Coefficient::Pearson) - 1.0).abs() < 1e-12 && value(Coefficient::KrippendorffAlpha) < 0.0);
     assert!(apa::paragraph(&report, &r.settings, Coefficient::Pearson, None).unwrap_err().contains("association, not agreement"));
+}
+
+#[test]
+fn drift_finds_where_agreement_drops() {
+    // 40 units in full agreement, then 40 at chance, with a unit only one coder rated between every two.
+    let mut rows: Vec<[&str; 2]> = Vec::new();
+    for i in 0..80 {
+        let a = ["x", "y"][i % 2];
+        rows.push([a, if i < 40 { a } else { ["x", "x", "y", "y"][i % 4] }]);
+        rows.push(["x", ""]);
+    }
+    let r = request(Measurement::Nominal, &rows.iter().map(|r| &r[..]).collect::<Vec<_>>());
+    let windows = drift::drift(&r, Coefficient::KrippendorffAlpha, 20).unwrap();
+    assert_eq!(windows.len(), 61);
+    assert_eq!((windows[0].from, windows[0].to, windows[0].value), (0, 38, Some(1.0)));
+    assert_eq!(windows[60].to, 158);
+    assert!(windows[60].value.unwrap() < 0.1);
+    // Each window is the analysis of its own units.
+    let part = Request { units: r.units[60..].iter().filter(|u| u.ratings[1].is_some()).take(20).cloned().collect(), ..r.clone() };
+    assert_eq!(windows[30].value, analyze(&part).unwrap().values.iter().find(|v| v.coefficient == Coefficient::KrippendorffAlpha).unwrap().value);
+    assert!(drift::drift(&r, Coefficient::KrippendorffAlpha, 80).unwrap_err().contains("this data has 80"));
+    assert!(drift::drift(&r, Coefficient::KrippendorffAlpha, 5).is_err());
+    assert!(drift::drift(&r, Coefficient::Icc21, 20).is_err());
+    // One code alone, in windows where nobody used it.
+    let one = Request { code: Some("y".into()), ..two(Measurement::Nominal, &[("x", "x", 30), ("y", "y", 15)]) };
+    let windows = drift::drift(&one, Coefficient::KrippendorffAlpha, 15).unwrap();
+    assert_eq!((windows[0].value, windows[20].value), (None, Some(1.0)));
+}
+
+#[test]
+fn the_caution_is_put_in_words() {
+    let r = analyze(&two(Measurement::Nominal, &[("a", "a", 90), ("a", "b", 4), ("b", "a", 4), ("b", "b", 2)])).unwrap();
+    let words = r.caution().unwrap();
+    assert!(words.starts_with("Percent agreement is 92.0%, but Cohen's kappa, Scott's pi and Krippendorff's alpha are low. \"a\" holds 94.0%"), "{words}");
 }

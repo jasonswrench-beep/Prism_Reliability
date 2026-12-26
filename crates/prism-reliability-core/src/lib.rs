@@ -6,12 +6,13 @@
 //!
 //! The nominal coefficients come from `prismqda-stats`, which PrismQDA and PrismStatistics also use. Weighted kappa and
 //! Krippendorff's alpha for ordinal, interval and ratio data and for sets of codes are here, with Gwet's coefficients and
-//! the intraclass correlations. [`plan`] works out how many units to double-code and draws them.
+//! the intraclass correlations. [`mod@drift`] follows a coefficient along a long project. [`plan`] works out how many units to double-code and draws them.
 
 pub mod alpha;
 pub mod apa;
 pub mod bootstrap;
 pub mod conventions;
+pub mod drift;
 pub mod gwet;
 pub mod icc;
 mod input;

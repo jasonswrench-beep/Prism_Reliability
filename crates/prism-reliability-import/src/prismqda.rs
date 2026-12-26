@@ -98,16 +98,23 @@ pub fn matches_exactly(t: &Table) -> bool {
     all.iter().zip(units).any(|(p, u)| *first.entry(u).or_insert(p.coder) != p.coder)
 }
 
-/// The coders who are AI models, when at least two people coded.
-pub fn models(t: &Table) -> Vec<String> {
+/// The coders of one kind: AI models, or people.
+fn coders_who_are(t: &Table, model: bool) -> Vec<String> {
     let (coder, kind) = (at(t, "Coder").unwrap_or_default(), at(t, "Coder type").unwrap_or_default());
-    let named = |model: bool| -> Vec<String> {
-        let mut found: Vec<String> = t.rows.iter().filter(|r| (r[kind] == "model") == model).map(|r| r[coder].clone()).collect();
-        found.sort();
-        found.dedup();
-        found
-    };
-    if named(false).len() >= 2 { named(true) } else { Vec::new() }
+    let mut found: Vec<String> = t.rows.iter().filter(|r| (r[kind] == "model") == model).map(|r| r[coder].clone()).collect();
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The coders who are AI models. None for a file that is not PrismQDA's, which does not say.
+pub fn models(t: &Table) -> Vec<String> {
+    if is_export(t) { coders_who_are(t, true) } else { Vec::new() }
+}
+
+/// The models to leave out at first: all of them, when at least two people coded.
+pub fn left_out(t: &Table) -> Vec<String> {
+    if coders_who_are(t, false).len() >= 2 { models(t) } else { Vec::new() }
 }
 
 /// What the user should know about the export.

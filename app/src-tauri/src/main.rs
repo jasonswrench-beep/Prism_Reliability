@@ -1,29 +1,28 @@
 //! The Prism Reliability desktop app. The window asks for these commands; the crates do the work.
 //!
 //! The program takes one argument, a file to open: a data file, or a request saved as .json by another program (the
-//! format of `prism_reliability_core::Request`). That is how another Prism tool can start it with coded data.
+//! format of `prism_reliability_core::Request`), or a project. That is how another Prism tool can start it with coded data.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Mutex;
 
-use prism_reliability_import::core::plan::{self, Needed, Plan};
-use prism_reliability_import::core::{self, analyze, apa, conventions, Coefficient, Measurement, Report, Request, Settings};
-use prism_reliability_import::{self as import, Mapping, Resolution, Table};
+use prism_reliability_project::data::core::plan::{self, Needed, Plan};
+use prism_reliability_project::data::core::{self, analyze, apa, conventions, Coefficient, Measurement, Report, Request, Settings};
+use prism_reliability_project::data::{self as import, Mapping, Resolution, Table};
+use prism_reliability_project::drift::Drift;
+use prism_reliability_project::log::Log;
+use prism_reliability_project::report::{self, Format};
+use prism_reliability_project::{drift, log, on_screen, Details, Project, Round, Source};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-/// What is open: a table still to be mapped, or a finished request from another program.
-enum Open {
-    Table(Table),
-    Request(Request),
-}
-
 #[derive(Default)]
 struct App {
-    open: Mutex<Option<Open>>,
+    open: Mutex<Option<Source>>,
+    project: Mutex<Project>,
     /// The list of units the planner draws a sample from, and where it came from.
     list: Mutex<Option<(String, Table)>>,
 }
@@ -47,6 +46,8 @@ struct Ask {
 #[derive(Serialize)]
 struct Outcome {
     report: Report,
+    /// Why percent agreement is high while a corrected coefficient is low.
+    caution: Option<String>,
     /// The name and words of each disagreement's unit, in the order of the report's list.
     units: Vec<UnitWords>,
     conventions: Vec<Described>,
@@ -95,38 +96,46 @@ struct Paragraph {
     described: Result<String, String>,
 }
 
-fn open(path: &str, sheet: Option<&str>) -> Result<(Opened, Open), String> {
+fn open(path: &str, sheet: Option<&str>) -> Result<(Opened, Source), String> {
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let bytes = std::fs::read(path).map_err(|e| format!("\"{name}\" could not be opened. ({e})"))?;
     if name.to_lowercase().ends_with(".json") {
         let r: Request = serde_json::from_slice(&bytes).map_err(|e| format!("\"{name}\" is not coded data that Prism Reliability can read. ({e})"))?;
-        let opened = Opened::Request { name, sent_by: r.sent_by.clone(), measurement: r.measurement, coders: r.coders.clone(), units: r.units.len(), categories: r.categories.clone(), several: core::has_sets(&r), code: r.code.clone(), settings: r.settings.clone() };
-        return Ok((opened, Open::Request(r)));
+        let source = Source::Request { name, request: r };
+        return Ok((describe(&source, path), source));
     }
-    let t = import::read(&name, &bytes, sheet)?;
-    let opened = Opened::Table {
-        name,
-        path: path.into(),
-        sheet: t.sheet.clone(),
-        sheets: t.sheets.clone(),
-        columns: t.columns.clone(),
-        rows: t.rows.len(),
-        preview: t.rows.iter().take(PREVIEW_ROWS).cloned().collect(),
-        notes: t.notes.clone(),
-        suggestion: import::suggest(&t),
-    };
-    Ok((opened, Open::Table(t)))
+    let source = Source::Table { table: import::read(&name, &bytes, sheet)?, name };
+    Ok((describe(&source, path), source))
 }
 
-fn request(open: Option<&Open>, m: &Mapping) -> Result<Request, String> {
-    match open.ok_or("Open a data file first.")? {
-        Open::Table(t) => import::request(t, m),
-        Open::Request(r) => Ok(Request { measurement: m.measurement, categories: m.categories.clone().or_else(|| r.categories.clone()), code: m.several.as_ref().and_then(|s| s.code.clone()), settings: m.settings.clone(), ..r.clone() }),
+/// What the window is told about open data. `path` lets it ask for another sheet of the same file.
+fn describe(source: &Source, path: &str) -> Opened {
+    match source {
+        Source::Table { name, table: t } => Opened::Table {
+            name: name.clone(),
+            path: path.into(),
+            sheet: t.sheet.clone(),
+            sheets: if path.is_empty() { Vec::new() } else { t.sheets.clone() },
+            columns: t.columns.clone(),
+            rows: t.rows.len(),
+            preview: t.rows.iter().take(PREVIEW_ROWS).cloned().collect(),
+            notes: t.notes.clone(),
+            suggestion: import::suggest(t),
+        },
+        Source::Request { name, request: r } => {
+            Opened::Request { name: name.clone(), sent_by: r.sent_by.clone(), measurement: r.measurement, coders: r.coders.clone(), units: r.units.len(), categories: r.categories.clone(), several: core::has_sets(r), code: r.code.clone(), settings: r.settings.clone() }
+        }
     }
 }
+
+const NOTHING: &str = "Open a data file first.";
 
 fn compute(r: &Request, held: &[Resolution]) -> Result<Outcome, String> {
-    let report = analyze(r)?;
+    Ok(in_words(analyze(r)?, r, held))
+}
+
+/// The results with everything said about them. `held` is the agreed codes the data already has, by the unit's place.
+fn in_words(report: Report, r: &Request, held: &[Resolution]) -> Outcome {
     let mut described = Vec::new();
     let mut paragraphs = Vec::new();
     for v in &report.values {
@@ -140,7 +149,7 @@ fn compute(r: &Request, held: &[Resolution]) -> Result<Outcome, String> {
         }
     }
     let units = report.disagreements.iter().map(|d| UnitWords { id: r.units[d.unit].id.clone(), text: r.units[d.unit].text.clone(), resolution: held.get(d.unit).cloned().unwrap_or_default() }).collect();
-    Ok(Outcome { report, units, conventions: described, paragraphs })
+    Outcome { caution: report.caution(), report, units, conventions: described, paragraphs }
 }
 
 /// A lock left by a command that failed still holds usable data.
@@ -163,26 +172,35 @@ fn started_with() -> Option<String> {
 
 #[tauri::command(async)]
 fn found(ask: Ask, app: State<'_, App>) -> Result<Found, String> {
-    match held(&app.open).as_ref().ok_or("Open a data file first.")? {
-        Open::Table(t) => Ok(Found { categories: import::categories(t, &ask.mapping), coders: import::coders(t, &ask.mapping) }),
-        Open::Request(r) => Ok(Found { categories: Ok(core::categories(r)), coders: Vec::new() }),
+    match held(&app.open).as_ref().ok_or(NOTHING)? {
+        Source::Table { table: t, .. } => Ok(Found { categories: import::categories(t, &ask.mapping), coders: import::coders(t, &ask.mapping) }),
+        Source::Request { request: r, .. } => Ok(Found { categories: Ok(core::categories(r)), coders: Vec::new() }),
     }
 }
 
-/// Async, and without holding the data while it computes, so the window never freezes.
+/// The open data read as the window asks. A copy, so nothing is held while it is computed and the window never freezes.
+fn asked(app: &App, m: &Mapping) -> Result<(Request, Vec<Resolution>), String> {
+    let open = held(&app.open);
+    let source = open.as_ref().ok_or(NOTHING)?;
+    Ok((source.request(m)?, source.resolutions(m)))
+}
+
 #[tauri::command(async)]
 fn run(ask: Ask, app: State<'_, App>) -> Result<Outcome, String> {
-    let (r, already) = {
-        let open = held(&app.open);
-        let already = if let Some(Open::Table(t)) = open.as_ref() { import::resolutions(t, &ask.mapping) } else { Vec::new() };
-        (request(open.as_ref(), &ask.mapping)?, already)
-    };
+    let (r, already) = asked(&app, &ask.mapping)?;
     compute(&r, &already)
 }
 
+/// Agreement along the open data, over a moving window of `size` units.
+#[tauri::command(async)]
+fn follow(ask: Ask, coefficient: Coefficient, size: usize, app: State<'_, App>) -> Result<Drift, String> {
+    let (r, _) = asked(&app, &ask.mapping)?;
+    let threshold = held(&app.project).threshold;
+    drift::follow(&r, coefficient, size, threshold, on_screen)
+}
+
 /// Writes beside the file and then puts it in place, so a failure never leaves half a file where a whole one was.
-fn write_csv(path: &str, t: &Table) -> Result<(), String> {
-    let bytes = import::to_csv(t)?;
+fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
     let beside = format!("{path}.part");
     std::fs::write(&beside, bytes).and_then(|()| std::fs::rename(&beside, path)).map_err(|e| {
         let _ = std::fs::remove_file(&beside);
@@ -194,9 +212,166 @@ fn write_csv(path: &str, t: &Table) -> Result<(), String> {
 #[tauri::command(async)]
 fn save_resolved(path: String, ask: Ask, decided: HashMap<usize, Resolution>, app: State<'_, App>) -> Result<(), String> {
     let open = held(&app.open);
-    let r = request(open.as_ref(), &ask.mapping)?;
-    let source = if let Some(Open::Table(t)) = open.as_ref() { Some((t, &ask.mapping)) } else { None };
-    write_csv(&path, &import::resolved(source, &r, &decided)?)
+    let source = open.as_ref().ok_or(NOTHING)?;
+    let r = source.request(&ask.mapping)?;
+    let table = if let Source::Table { table, .. } = source { Some((table, &ask.mapping)) } else { None };
+    write(&path, &import::to_csv(&import::resolved(table, &r, &decided)?)?)
+}
+
+/// The open results as a round of the project.
+#[derive(Deserialize)]
+struct Keep {
+    details: Details,
+    mapping: Mapping,
+    decided: BTreeMap<usize, Resolution>,
+    lead: Coefficient,
+    described: bool,
+}
+
+impl Keep {
+    fn round(self, app: &App) -> Result<Round, String> {
+        let source = held(&app.open).clone().ok_or(NOTHING)?;
+        Round::new(self.details, source, self.mapping, self.decided, self.lead, self.described)
+    }
+}
+
+#[derive(Serialize)]
+struct RoundView {
+    #[serde(flatten)]
+    details: Details,
+    file: String,
+    coders: Vec<String>,
+    units: usize,
+}
+
+/// The project as the window shows it. The log is `None` until there is a round.
+#[derive(Serialize)]
+struct ProjectView {
+    threshold: Option<f64>,
+    rounds: Vec<RoundView>,
+    log: Option<Log>,
+}
+
+fn view(p: &Project, coefficient: Option<Coefficient>) -> ProjectView {
+    let rounds = p.rounds.iter().map(|r| RoundView { details: r.details.clone(), file: r.source.name().into(), coders: r.report.coders.clone(), units: r.report.units }).collect();
+    ProjectView { threshold: p.threshold, rounds, log: log::log(p, coefficient, on_screen) }
+}
+
+#[tauri::command(async)]
+fn project(coefficient: Option<Coefficient>, app: State<'_, App>) -> ProjectView {
+    view(&held(&app.project), coefficient)
+}
+
+/// Adds the open results to the project, or puts them in the place of the round `replace`. Gives the round's place.
+#[tauri::command(async)]
+fn keep_round(keep: Keep, replace: Option<usize>, app: State<'_, App>) -> Result<usize, String> {
+    let round = keep.round(&app)?;
+    let mut p = held(&app.project);
+    match replace {
+        Some(i) => *p.rounds.get_mut(i).ok_or(GONE)? = round,
+        None => p.rounds.push(round),
+    }
+    Ok(replace.unwrap_or(p.rounds.len() - 1))
+}
+
+const GONE: &str = "That round is no longer in the project.";
+
+/// What can be changed about a project's rounds without their data.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+enum Change {
+    Details { round: usize, details: Details },
+    Remove { round: usize },
+    /// One place earlier.
+    Earlier { round: usize },
+    Threshold { value: Option<f64> },
+}
+
+fn apply(p: &mut Project, change: Change) -> Result<(), String> {
+    match change {
+        Change::Details { round, details } => p.rounds.get_mut(round).ok_or(GONE)?.details = details,
+        Change::Remove { round } if round < p.rounds.len() => drop(p.rounds.remove(round)),
+        Change::Earlier { round } if (1..p.rounds.len()).contains(&round) => p.rounds.swap(round, round - 1),
+        Change::Remove { .. } | Change::Earlier { .. } => return Err(GONE.into()),
+        Change::Threshold { value } => {
+            if value.is_some_and(|v| !(-1.0..=1.0).contains(&v)) {
+                return Err("The threshold must be a number from -1 to 1.".into());
+            }
+            p.threshold = value;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn change_project(change: Change, app: State<'_, App>) -> Result<(), String> {
+    apply(&mut held(&app.project), change)
+}
+
+#[derive(Serialize)]
+struct OpenedRound {
+    file: Opened,
+    mapping: Mapping,
+    outcome: Outcome,
+    decided: BTreeMap<usize, Resolution>,
+    lead: Coefficient,
+    described: bool,
+}
+
+/// Opens a round's own copy of its data, with the results it was kept with.
+#[tauri::command(async)]
+fn open_round(round: usize, app: State<'_, App>) -> Result<OpenedRound, String> {
+    let r = held(&app.project).rounds.get(round).ok_or(GONE)?.clone();
+    let outcome = in_words(r.report.clone(), &r.request()?, &r.source.resolutions(&r.mapping));
+    let file = describe(&r.source, "");
+    *held(&app.open) = Some(r.source);
+    Ok(OpenedRound { file, mapping: r.mapping, outcome, decided: r.decided, lead: r.lead, described: r.described })
+}
+
+#[tauri::command(async)]
+fn open_project(path: String, app: State<'_, App>) -> Result<(), String> {
+    let bytes = std::fs::read(&path).map_err(|e| format!("The project could not be opened. ({e})"))?;
+    let p = Project::read(&bytes)?;
+    *held(&app.project) = p;
+    Ok(())
+}
+
+#[tauri::command(async)]
+fn save_project(path: String, app: State<'_, App>) -> Result<(), String> {
+    let bytes = held(&app.project).write()?;
+    write(&path, &bytes)
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+    plan: report::Plan,
+    /// The rounds to report on, by place.
+    rounds: Vec<usize>,
+    /// The open results as well, when they are not kept as a round.
+    open: Option<Keep>,
+}
+
+fn reported(w: Wanted, format: Format, app: &App) -> Result<Vec<u8>, String> {
+    let mut p = {
+        let all = held(&app.project);
+        let rounds = w.rounds.iter().map(|&i| all.rounds.get(i).cloned().ok_or(GONE)).collect::<Result<_, _>>()?;
+        Project { rounds, threshold: all.threshold, ..Project::default() }
+    };
+    if let Some(open) = w.open {
+        p.rounds.push(open.round(app)?);
+    }
+    report::write(&p, &w.plan, format)
+}
+
+/// The report as a web page, to look at before saving.
+#[tauri::command(async)]
+fn preview_report(wanted: Wanted, app: State<'_, App>) -> Result<String, String> {
+    String::from_utf8(reported(wanted, Format::Html, &app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn save_report(path: String, wanted: Wanted, format: Format, app: State<'_, App>) -> Result<(), String> {
+    write(&path, &reported(wanted, format, &app)?)
 }
 
 #[tauri::command]
@@ -221,7 +396,7 @@ fn sample(from: Option<&(String, Table)>, path: &str, size: usize, seed: u64) ->
         return Err("That is the full list. Save the sample under another name, so the list is kept.".into());
     }
     let rows = plan::sample(t.rows.len(), size, seed)?.into_iter().map(|i| t.rows[i].clone()).collect();
-    write_csv(path, &Table { columns: t.columns.clone(), rows, ..Table::default() })
+    write(path, &import::to_csv(&Table { columns: t.columns.clone(), rows, ..Table::default() })?)
 }
 
 /// Saves `size` rows of the list, drawn at random, in the list's order.
@@ -234,7 +409,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![open_file, started_with, found, run, save_resolved, units_needed, open_list, save_sample])
+        .invoke_handler(tauri::generate_handler![open_file, started_with, found, run, follow, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }
@@ -250,12 +425,38 @@ mod tests {
         let (opened, data) = open(path.to_str().unwrap(), None).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert!(matches!(opened, Opened::Request { sent_by: Some(ref s), units: 3, .. } if s == "PrismQDA"));
-        let Open::Request(r) = data else { panic!() };
+        let Source::Request { request: r, .. } = data else { panic!() };
         let o = compute(&r, &[]).unwrap();
         assert_eq!((o.units.len(), o.units[0].id.as_str(), o.units[0].text.as_deref()), (1, "s2", Some("Second")));
         // Kappa, pi, alpha and AC1 each have a paragraph; percent agreement never leads one.
         assert_eq!(o.paragraphs.len(), 4);
         assert!(o.paragraphs.iter().all(|p| p.plain.is_ok() && p.described.as_ref().unwrap().contains("By the convention of")));
+    }
+
+    #[test]
+    fn rounds_are_kept_changed_and_opened_again() {
+        let app = App::default();
+        let t = import::read("r.csv", b"unit,Ada,Ben\n1,a,a\n2,b,a\n3,b,b\n4,a,a\n", None).unwrap();
+        let keep = |name: &str| Keep { details: Details { name: name.into(), ..Details::default() }, mapping: Mapping { settings: Settings { replications: 50, ..Settings::default() }, ..import::suggest(&t) }, decided: BTreeMap::new(), lead: Coefficient::CohenKappa, described: false };
+        assert_eq!(keep("One").round(&app).unwrap_err(), NOTHING);
+        *held(&app.open) = Some(Source::Table { name: "r.csv".into(), table: t.clone() });
+        let rounds = ["One", "Two"].map(|n| keep(n).round(&app).unwrap());
+        held(&app.project).rounds.extend(rounds);
+        let names = |p: &Project| p.rounds.iter().map(|r| r.details.name.clone()).collect::<Vec<_>>();
+        let mut p = held(&app.project);
+        apply(&mut p, Change::Earlier { round: 1 }).unwrap();
+        assert_eq!(names(&p), ["Two", "One"]);
+        assert!(apply(&mut p, Change::Earlier { round: 0 }).is_err() && apply(&mut p, Change::Remove { round: 2 }).is_err());
+        assert!(apply(&mut p, Change::Threshold { value: Some(7.0) }).is_err());
+        apply(&mut p, Change::Threshold { value: Some(0.8) }).unwrap();
+        let v = view(&p, None);
+        assert!(v.log.unwrap().rows[0].below && v.rounds[0].file == "r.csv");
+        // A round kept in a file has no path to read another sheet from.
+        assert!(matches!(describe(&p.rounds[0].source, ""), Opened::Table { ref path, .. } if path.is_empty()));
+        drop(p);
+        let plan = report::Plan { title: "T".into(), opening: String::new(), date: "2026-12-26".into(), parts: report::Parts { write_up: true, ..Default::default() }, window: 30, follow: None };
+        let html = String::from_utf8(reported(Wanted { plan, rounds: vec![1], open: Some(keep("Open data")) }, Format::Html, &app).unwrap()).unwrap();
+        assert!(html.contains("<h2>One</h2>") && html.contains("<h2>Open data</h2>") && !html.contains("<h2>Two</h2>"));
     }
 
     #[test]

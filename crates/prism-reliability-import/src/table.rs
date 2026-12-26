@@ -3,12 +3,13 @@
 use std::io::Cursor;
 
 use calamine::{Data, Reader, SheetVisible, Xlsx};
+use serde::{Deserialize, Serialize};
 
 /// The largest file read, and the most a workbook may unpack to. A small workbook can claim to hold gigabytes.
 const MAX_FILE: usize = 200 << 20;
 const MAX_UNPACKED: u64 = 1 << 30;
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Table {
     pub columns: Vec<String>,
     /// Every row has one cell per column. An empty string is an empty cell.
@@ -80,7 +81,7 @@ fn delimiter(s: &str) -> u8 {
         let mut quoted = false;
         line.chars().filter(|c| { if *c == '"' { quoted = !quoted } !quoted && *c == d }).count()
     };
-    [b',', b';', b'\t'].into_iter().rev().max_by_key(|d| count(char::from(*d))).unwrap_or(b',')
+    (*b",;\t").into_iter().rev().max_by_key(|d| count(char::from(*d))).unwrap_or(b',')
 }
 
 fn workbook(bytes: &[u8], sheet: Option<&str>) -> Result<Table, String> {

@@ -22,10 +22,11 @@ installer yet.
 | Pearson's correlation (shown as association, not agreement) | Interval, ratio | Two |
 | Spearman's correlation (the same) | Ordinal, interval, ratio | Two |
 
-Every coefficient has a bootstrap confidence interval. The two-coder kappas also have an asymptotic one, and the
-intraclass correlations an F-based one, and Pearson's correlation one from Fisher's z. A report also holds the reliability of each category against the rest, each pair
-of coders' confusion matrix, the units where coders disagree, and a warning when high percent agreement sits beside a low
-coefficient, with the likely cause.
+Every coefficient has a bootstrap confidence interval. Some have a second interval from a formula: asymptotic for the
+two-coder kappas, F-based for the intraclass correlations, and from Fisher's z for Pearson's correlation.
+
+The results also hold the reliability of each category against the rest, each pair of coders' confusion matrix, and the
+units where coders disagree. When high percent agreement sits beside a low coefficient, a warning gives the likely cause.
 
 ## The app
 
@@ -45,11 +46,23 @@ On the Disagreements tab a team can record the code it agrees on for each unit, 
 CSV file with the original ratings untouched and two more columns, `Agreed code` and `Reason for agreed code`. Open that
 file to carry on later. Units where every coder gave the same rating have that rating as their agreed code.
 
+**Keep as a round** adds the open results to a project, with a date, a codebook version and notes. **Rounds** then shows
+each round beside the one before, for the whole codebook and for each code, and flags values below a threshold you set.
+A project is saved as one `.prismrel` file. It holds a copy of each round's data, settings and results, so it still works
+if the original files move. It also holds your participants' words, so store it as carefully as the data.
+
+The **Drift** tab follows agreement over a window of units that moves along the file. It only means something when the
+units are in the order they were coded.
+
+**Report** builds a report from the rounds and parts you choose, and saves it as Word, PDF or a web page. Tables have
+marked headers and charts have text alternatives, and the PDF follows PDF/UA-1. CSV and JSON hold every number of the
+chosen rounds without any unit's text.
+
 **Plan a check** works out how many units two coders should both code for an interval of a chosen width, and draws that
 many at random from a list.
 
-`examples/student-comments.csv` is invented data to try it with, and `examples/prismqda-coded-segments.csv` is an export from
-PrismQDA with several codes on some units.
+Two files in `examples` are there to try. `student-comments.csv` is invented data, and `prismqda-coded-segments.csv` is
+an export from PrismQDA with several codes on some units.
 
 To build it, with Rust and Node installed:
 
@@ -61,7 +74,7 @@ cd app/src-tauri
 
 ## Using it from another program
 
-Start the app with a file name to open that file. A `.json` file is read as a finished request in the form below, which
+Start the app with a file name to open that file, whether data or a project. A `.json` file is read as a finished request in the form below, which
 is how another program hands over coded data.
 
 `analyze` takes a `Request` and returns a `Report`. Both read and write as JSON and carry a format number, so another
@@ -92,8 +105,8 @@ irr 0.85 gives a slightly different Krippendorff's alpha when three or more code
 why, and how the comparison allows for it. irr's limits for ICC(2,k) also differ from the Shrout and Fleiss definition,
 so those limits are compared with psych's, which follow it.
 
-`crates/prism-reliability-import/tests/prismqda` holds exports made by PrismQDA with the results of its own agreement run on
-the same coding, and a test checks that both programs give the same numbers.
+`crates/prism-reliability-import/tests/prismqda` holds exports made by PrismQDA with the results of its own agreement
+run on the same coding, and a test checks that both programs give the same numbers.
 
 ## License
 

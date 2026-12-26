@@ -10,6 +10,7 @@ mod resolved;
 mod table;
 
 pub use mapping::{categories, coders, request, suggest, Layout, Mapping, Several};
+pub use prismqda::{is_export as is_prismqda, models};
 pub use resolved::{resolutions, resolved, Resolution, AGREED, REASON};
 pub use table::{read, to_csv, Table};
 

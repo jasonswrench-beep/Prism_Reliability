@@ -1,0 +1,21 @@
+[package]
+name = "prism-reliability-project"
+description = "Prism Reliability projects: rounds of coding, the reliability log over them, and reports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+prism-reliability-core.workspace = true
+prism-reliability-import.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+typst.workspace = true
+typst-layout.workspace = true
+typst-pdf.workspace = true
+typst-assets.workspace = true
+resvg.workspace = true
+zip.workspace = true

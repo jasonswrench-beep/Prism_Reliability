@@ -5,8 +5,13 @@ use crate::{Coefficient, Measurement, Report, Settings, Value};
 
 /// A coefficient or interval limit the APA way: two decimals, no zero before the point, a true minus sign.
 pub fn number(x: f64) -> String {
-    let s = format!("{x:.2}");
-    let s = if s == "-0.00" { "0.00".into() } else { s };
+    fixed(x, 2)
+}
+
+/// The same with as many decimals as a table needs.
+pub fn fixed(x: f64, decimals: usize) -> String {
+    let s = format!("{x:.decimals$}");
+    let s = if s.starts_with('-') && !s.contains(|c: char| ('1'..='9').contains(&c)) { s[1..].to_string() } else { s };
     match s.strip_prefix('-') {
         Some(rest) => format!("−{}", rest.strip_prefix('0').unwrap_or(rest)),
         None => s.strip_prefix('0').unwrap_or(&s).to_string(),

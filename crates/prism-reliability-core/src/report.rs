@@ -63,6 +63,32 @@ impl Coefficient {
     pub fn can_lead(self) -> bool {
         self != Coefficient::PercentAgreement && !self.is_correlation()
     }
+
+    /// Its name on screen and in tables.
+    pub fn name(self) -> &'static str {
+        match self {
+            Coefficient::PercentAgreement => "Percent agreement",
+            Coefficient::CohenKappa => "Cohen's kappa",
+            Coefficient::KappaLinear => "Weighted kappa (linear)",
+            Coefficient::KappaQuadratic => "Weighted kappa (quadratic)",
+            Coefficient::ScottPi => "Scott's pi",
+            Coefficient::FleissKappa => "Fleiss' kappa",
+            Coefficient::KrippendorffAlpha => "Krippendorff's alpha",
+            Coefficient::GwetAc1 => "Gwet's AC1",
+            Coefficient::GwetAc2Linear => "Gwet's AC2 (linear)",
+            Coefficient::GwetAc2Quadratic => "Gwet's AC2 (quadratic)",
+            Coefficient::Icc11 => "ICC(1,1): one-way random, single rater",
+            Coefficient::Icc21 => "ICC(2,1): two-way random, absolute agreement, single rater",
+            Coefficient::Icc31 => "ICC(3,1): two-way mixed, consistency, single rater",
+            Coefficient::Icc1k => "ICC(1,k): one-way random, average of raters",
+            Coefficient::Icc2k => "ICC(2,k): two-way random, absolute agreement, average of raters",
+            Coefficient::Icc3k => "ICC(3,k): two-way mixed, consistency, average of raters",
+            Coefficient::AlphaMasi => "Krippendorff's alpha for sets (MASI)",
+            Coefficient::AlphaJaccard => "Krippendorff's alpha for sets (Jaccard)",
+            Coefficient::Pearson => "Pearson's correlation",
+            Coefficient::Spearman => "Spearman's correlation",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,6 +211,28 @@ pub struct Report {
     pub pairs: Vec<Pair>,
     pub disagreements: Vec<Disagreement>,
     pub warning: Option<HighAgreementLowKappa>,
+}
+
+impl Report {
+    /// Why percent agreement is high while a corrected coefficient is low, in words.
+    pub fn caution(&self) -> Option<String> {
+        let w = self.warning.as_ref()?;
+        let percent = |x: f64| format!("{:.1}%", x * 100.0);
+        let names: Vec<&str> = w.low.iter().map(|c| c.name()).collect();
+        let list = match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last} are", rest.join(", ")),
+            _ => format!("{} is", names.concat()),
+        };
+        let causes: Vec<String> = w
+            .causes
+            .iter()
+            .map(|c| match c {
+                Cause::SkewedCategories => format!("\"{}\" holds {} of all ratings, so coders would often agree by chance alone.", self.categories[w.largest_category], percent(w.largest_share)),
+                Cause::CoderBias => format!("Coders used the categories at different rates (a difference of up to {}), which points to different readings of the codebook.", percent(w.coder_bias)),
+            })
+            .collect();
+        Some(format!("Percent agreement is {}, but {list} low. {}", percent(w.percent_agreement), causes.join(" ")))
+    }
 }
 
 /// At this share of ratings in one category, skew is named as a cause.

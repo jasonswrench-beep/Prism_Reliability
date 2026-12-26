@@ -106,14 +106,6 @@ export interface Report {
   by_category: { category: number; ratings: number; specific_agreement: number | null; alpha: number | null; bootstrap: Interval | null }[];
   pairs: Pair[];
   disagreements: { unit: number; ratings: (number | null)[] }[];
-  warning: null | {
-    percent_agreement: number;
-    low: Coefficient[];
-    largest_category: number;
-    largest_share: number;
-    coder_bias: number;
-    causes: ('skewed_categories' | 'coder_bias')[];
-  };
 }
 
 type Result<T = string> = { Ok: T } | { Err: string };
@@ -144,8 +136,59 @@ export interface UnitList {
   notes: string[];
 }
 
+/** What the team says about a round. The date is as 2026-12-26, or empty. */
+export interface Details {
+  name: string;
+  date: string;
+  codebook: string;
+  note: string;
+}
+
+/** The open results as a round. `decided` is by the unit's place. */
+export interface Keep {
+  details: Details;
+  mapping: Mapping;
+  decided: Record<number, Resolution>;
+  lead: Coefficient;
+  described: boolean;
+}
+
+export interface Log {
+  coefficient: Coefficient;
+  options: Coefficient[];
+  rows: { value: number | null; interval: Interval | null; confidence: number; percent_agreement: number | null; units: number; change: number | null; below: boolean }[];
+  changes: string[];
+  cautions: string[];
+  codes: { name: string; alphas: (number | null)[] }[];
+  svg: string;
+}
+
+export interface ProjectView {
+  threshold: number | null;
+  rounds: (Details & { file: string; coders: string[]; units: number })[];
+  /** Null until there is a round. */
+  log: Log | null;
+}
+
+export interface OpenedRound {
+  file: Opened;
+  mapping: Mapping;
+  outcome: Outcome;
+  decided: Record<string, Resolution>;
+  lead: Coefficient;
+  described: boolean;
+}
+
+export interface DriftResult {
+  windows: { first: string; last: string; from: number; to: number; value: number | null; below: boolean }[];
+  findings: string[];
+  svg: string;
+}
+
 export interface Outcome {
   report: Report;
+  /** Why percent agreement is high while a corrected coefficient is low. */
+  caution: string | null;
   units: { id: string; text: string | null; resolution: Resolution }[];
   conventions: { coefficient: Coefficient; label: string; cite: string; citation: string }[];
   paragraphs: { coefficient: Coefficient; plain: Result; described: Result }[];

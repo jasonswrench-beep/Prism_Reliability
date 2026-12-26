@@ -1,13 +1,14 @@
 // The results panel: the leading coefficient, every other one, disagreements, the confusion matrix and the write-up.
 
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { Drift } from './Drift';
 import type { Choices } from './Setup';
-import type { Interval, Outcome, Resolution, Settings } from './types';
-import { COEFFICIENTS, commonest, explainWarning, leading, num, percent, plural, reported, show, unknown, weakest } from './words';
+import type { Interval, Mapping, Outcome, Resolution, Settings } from './types';
+import { COEFFICIENTS, commonest, leading, num, percent, plural, reported, show, unknown, weakest } from './words';
 
 interface Props {
   outcome: Outcome;
-  settings: Settings;
+  mapping: Mapping;
   /** The setup has changed since this was computed. */
   stale: boolean;
   lead: Choices['lead'];
@@ -21,9 +22,14 @@ interface Props {
   saved: string;
   onResolve: (place: number, r: Resolution) => void;
   onSave: () => void;
+  /** Below this a value is flagged, for the whole project. */
+  threshold: number | null;
+  onThreshold: (v: number | null) => void;
+  /** Buttons that keep these results. */
+  actions: ReactNode;
 }
 
-const TABS = ['Summary', 'Categories', 'Disagreements', 'Confusion matrix', 'Write-up'] as const;
+const TABS = ['Summary', 'Categories', 'Disagreements', 'Confusion matrix', 'Drift', 'Write-up'] as const;
 
 export function Results(p: Props) {
   const [tab, setTab] = useState(0);
@@ -37,12 +43,15 @@ export function Results(p: Props) {
     buttons.current[to]?.focus();
   };
   const r = p.outcome.report;
-  const views: ReactNode[] = [<Summary {...p} />, <Categories outcome={p.outcome} settings={p.settings} />, <Disagreements {...p} />, <Confusion outcome={p.outcome} />, <WriteUp {...p} />];
+  const views: ReactNode[] = [<Summary {...p} />, <Categories outcome={p.outcome} settings={p.mapping.settings} />, <Disagreements {...p} />, <Confusion outcome={p.outcome} />, <Drift mapping={p.mapping} lead={p.lead} compared={r.units_compared} threshold={p.threshold} onThreshold={p.onThreshold} />, <WriteUp {...p} />];
   return (
     <>
-      <h2 ref={p.heading} tabIndex={-1}>
-        Results
-      </h2>
+      <div className="title">
+        <h2 ref={p.heading} tabIndex={-1}>
+          Results
+        </h2>
+        {p.actions}
+      </div>
       <p className="hint">
         {r.code !== null && `The code "${r.code}", as applied or not applied. `}
         {plural(r.units, 'unit')}, {plural(r.coders.length, 'coder')}. {plural(r.units_compared, 'unit has', 'units have')} at least two ratings.
@@ -87,11 +96,11 @@ function Lead({ outcome, lead, onChange }: Pick<Props, 'outcome' | 'lead' | 'onC
   );
 }
 
-function Summary({ outcome, settings, lead, onChange }: Props) {
+function Summary({ outcome, mapping: { settings }, lead, onChange }: Props) {
   const r = outcome.report;
   const v = r.values.find((x) => x.coefficient === lead)!;
   const words = outcome.conventions.find((x) => x.coefficient === lead);
-  const warning = explainWarning(r);
+  const warning = outcome.caution;
   const level = `${Math.round(settings.confidence * 1000) / 10}%`;
   const formula = r.values.some((x) => x.formula);
   return (
@@ -194,7 +203,7 @@ function Summary({ outcome, settings, lead, onChange }: Props) {
   );
 }
 
-function Categories({ outcome, settings }: Pick<Props, 'outcome' | 'settings'>) {
+function Categories({ outcome, settings }: { outcome: Outcome; settings: Settings }) {
   const r = outcome.report;
   if (r.by_category.length === 0) return <p>This view is for categories. This data is {r.measurement}, so see the Summary tab instead.</p>;
   const weak = weakest(r);

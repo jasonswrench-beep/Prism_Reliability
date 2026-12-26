@@ -70,7 +70,7 @@ pub fn suggest(t: &Table) -> Mapping {
             agreed: None,
             reason: None,
             several: None,
-            leave_out: prismqda::models(t),
+            leave_out: prismqda::left_out(t),
             missing: Vec::new(),
             measurement: Measurement::Nominal,
             categories: None,
@@ -90,7 +90,7 @@ pub fn suggest(t: &Table) -> Mapping {
     let (agreed, reason) = (called(AGREED), called(REASON));
     let ours = |j: usize| Some(j) == agreed || Some(j) == reason;
     let average = |j: usize| filled(j).map(str::len).sum::<usize>() / filled(j).count().max(1);
-    let text = (0..t.columns.len()).filter(|&j| Some(j) != unit && !ours(j) && average(j) >= 25).max_by_key(|&j| average(j));
+    let text = called("text").filter(|&j| Some(j) != unit).or_else(|| (0..t.columns.len()).filter(|&j| Some(j) != unit && !ours(j) && average(j) >= 25).max_by_key(|&j| average(j)));
 
     // A column simply called "coder" whose names repeat, beside a column of codes, is one row per unit and coder.
     let one_of = |any: &[&str]| (0..t.columns.len()).find(|&j| Some(j) != unit && words(&t.columns[j]).len() == 1 && named(j, any));
