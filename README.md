@@ -74,8 +74,12 @@ cd app/src-tauri
 
 ## Using it from another program
 
-Start the app with a file name to open that file, whether data or a project. A `.json` file is read as a finished request in the form below, which
-is how another program hands over coded data.
+Start the app with a file name to open that file, whether data or a project. A `.json` file is read as a finished request
+in the form below. To hand over coded data without leaving it in a file, start the app with `--from-stdin` and write the
+request to its standard input.
+
+Each time it starts, the app writes where it is to `program.txt` in its own data folder
+(`%LOCALAPPDATA%\io.github.jasonswrench-beep.prismreliability` on Windows), so another program can find it.
 
 `analyze` takes a `Request` and returns a `Report`. Both read and write as JSON and carry a format number, so another
 Prism tool can hand over coded data. The smallest request:
@@ -93,6 +97,7 @@ Prism tool can hand over coded data. The smallest request:
 }
 ```
 
+`sent_by` names the program that sent the data, and `models` lists the coders who are AI models. Both are optional.
 A rating can be a list, such as `["praise", "blame"]`, when a unit can carry several codes.
 
 ## Checking against R

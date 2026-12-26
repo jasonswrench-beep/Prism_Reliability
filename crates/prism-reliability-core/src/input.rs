@@ -97,6 +97,9 @@ pub struct Request {
     pub sent_by: Option<String>,
     pub measurement: Measurement,
     pub coders: Vec<String>,
+    /// The coders who are AI models, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<String>,
     /// Every category of the scheme, in order for an ordinal scale. Needed for ordinal data in words; otherwise the
     /// categories found in the ratings are used.
     #[serde(default, skip_serializing_if = "Option::is_none")]

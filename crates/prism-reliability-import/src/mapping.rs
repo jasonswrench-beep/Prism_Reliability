@@ -218,7 +218,7 @@ pub fn request(t: &Table, m: &Mapping) -> Result<Request, String> {
         }
         Layout::PrismQda { .. } => unreachable!("read as rows above"),
     };
-    Ok(Request { format: FORMAT, sent_by: None, measurement: m.measurement, coders, categories: m.categories.clone(), code: m.several.as_ref().and_then(|s| s.code.clone()), units, settings: m.settings.clone() })
+    Ok(Request { format: FORMAT, sent_by: None, measurement: m.measurement, coders, models: Vec::new(), categories: m.categories.clone(), code: m.several.as_ref().and_then(|s| s.code.clone()), units, settings: m.settings.clone() })
 }
 
 /// The different codes in the data, for the user to put in order or pick from.

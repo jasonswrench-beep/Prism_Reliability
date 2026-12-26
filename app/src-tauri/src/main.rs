@@ -1,12 +1,15 @@
 //! The Prism Reliability desktop app. The window asks for these commands; the crates do the work.
 //!
 //! The program takes one argument, a file to open: a data file, or a request saved as .json by another program (the
-//! format of `prism_reliability_core::Request`), or a project. That is how another Prism tool can start it with coded data.
+//! format of `prism_reliability_core::Request`), or a project. With `--from-stdin` it reads the request from its standard
+//! input instead, so another Prism tool can hand over coded data without leaving participants' words in a file.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use prism_reliability_project::data::core::plan::{self, Needed, Plan};
@@ -17,7 +20,7 @@ use prism_reliability_project::log::Log;
 use prism_reliability_project::report::{self, Format};
 use prism_reliability_project::{drift, log, on_screen, Details, Project, Round, Source};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{Manager, State};
 
 #[derive(Default)]
 struct App {
@@ -100,12 +103,20 @@ fn open(path: &str, sheet: Option<&str>) -> Result<(Opened, Source), String> {
     let name = Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let bytes = std::fs::read(path).map_err(|e| format!("\"{name}\" could not be opened. ({e})"))?;
     if name.to_lowercase().ends_with(".json") {
-        let r: Request = serde_json::from_slice(&bytes).map_err(|e| format!("\"{name}\" is not coded data that Prism Reliability can read. ({e})"))?;
-        let source = Source::Request { name, request: r };
+        let request: Request = serde_json::from_slice(&bytes).map_err(|e| format!("\"{name}\" is not coded data that Prism Reliability can read. ({e})"))?;
+        let source = Source::Request { name, request };
         return Ok((describe(&source, path), source));
     }
     let source = Source::Table { table: import::read(&name, &bytes, sheet)?, name };
     Ok((describe(&source, path), source))
+}
+
+/// Reads the request another program sends.
+fn receive(from: impl Read) -> Result<(Opened, Source), String> {
+    let request: Request = serde_json::from_reader(std::io::BufReader::new(from)).map_err(|e| format!("The data another program sent could not be read. ({e})"))?;
+    let name = format!("Data from {}", request.sent_by.as_deref().unwrap_or("another program"));
+    let source = Source::Request { name, request };
+    Ok((describe(&source, ""), source))
 }
 
 /// What the window is told about open data. `path` lets it ask for another sheet of the same file.
@@ -168,6 +179,29 @@ fn open_file(path: String, sheet: Option<String>, app: State<'_, App>) -> Result
 #[tauri::command]
 fn started_with() -> Option<String> {
     std::env::args_os().nth(1).map(|a| a.to_string_lossy().to_string()).filter(|a| !a.starts_with('-'))
+}
+
+/// The argument that says the data comes on standard input.
+const FROM_STDIN: &str = "--from-stdin";
+
+/// The data another program sent when it started this one. It can be read once.
+#[tauri::command(async)]
+fn received(app: State<'_, App>) -> Result<Option<Opened>, String> {
+    static READ: AtomicBool = AtomicBool::new(false);
+    if std::env::args_os().nth(1).is_none_or(|a| a != FROM_STDIN) || READ.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let (opened, data) = receive(std::io::stdin())?;
+    *held(&app.open) = Some(data);
+    Ok(Some(opened))
+}
+
+/// Writes down where this program is, in its own data folder, so the other Prism tools find it wherever it was installed.
+fn leave_word(app: &tauri::App) -> std::io::Result<()> {
+    let folder = app.path().app_local_data_dir().map_err(std::io::Error::other)?;
+    let here = std::env::current_exe()?;
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("program.txt"), here.to_string_lossy().as_bytes())
 }
 
 #[tauri::command(async)]
@@ -409,7 +443,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
-        .invoke_handler(tauri::generate_handler![open_file, started_with, found, run, follow, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
+        .setup(|app| {
+            // Without it, the other tools still look where the installer puts the program.
+            let _ = leave_word(app);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![open_file, started_with, received, found, run, follow, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }
@@ -431,6 +470,14 @@ mod tests {
         // Kappa, pi, alpha and AC1 each have a paragraph; percent agreement never leads one.
         assert_eq!(o.paragraphs.len(), 4);
         assert!(o.paragraphs.iter().all(|p| p.plain.is_ok() && p.described.as_ref().unwrap().contains("By the convention of")));
+    }
+
+    #[test]
+    fn data_sent_on_standard_input_opens() {
+        let (opened, data) = receive(&br#"{"format":1,"sent_by":"PrismStatistics","measurement":"ordinal","coders":["A","B"],"models":["B"],"units":[{"id":"1","ratings":[1,2]}]}"#[..]).unwrap();
+        assert!(matches!(opened, Opened::Request { ref name, units: 1, .. } if name == "Data from PrismStatistics"));
+        assert!(matches!(data, Source::Request { ref request, .. } if request.models == ["B"]));
+        assert!(receive(&b""[..]).err().unwrap().starts_with("The data another program sent could not be read."));
     }
 
     #[test]

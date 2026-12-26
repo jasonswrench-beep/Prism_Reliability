@@ -24,6 +24,7 @@ fn request(case: &Json, replications: usize) -> Request {
     Request {
         format: FORMAT,
         sent_by: None,
+        models: Vec::new(),
         measurement,
         coders: (0..units[0].ratings.len()).map(|c| format!("Coder {}", c + 1)).collect(),
         categories: (k > 0).then(|| (1..=k).map(|c| c.to_string()).collect()),
@@ -216,7 +217,7 @@ fn sets_of_codes_agree_with_irrcac_to_six_places() {
         let set = |x: &Json| x.as_str().map(|s| Rating::Set(s.chars().map(String::from).collect()));
         let units: Vec<Unit> = case["ratings"].as_array().unwrap().iter().map(|u| Unit { id: "u".into(), text: None, ratings: u.as_array().unwrap().iter().map(set).collect() }).collect();
         let coders = (0..units[0].ratings.len()).map(|c| c.to_string()).collect();
-        let r = Request { format: FORMAT, sent_by: None, measurement: Measurement::Nominal, coders, categories: None, code: None, units, settings: Settings::default() };
+        let r = Request { format: FORMAT, sent_by: None, measurement: Measurement::Nominal, coders, models: Vec::new(), categories: None, code: None, units, settings: Settings::default() };
         let report = analyze(&r).unwrap();
         for key in ["alpha_masi", "alpha_jaccard"] {
             let got = find(&report.values, key);

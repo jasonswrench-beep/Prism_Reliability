@@ -8,6 +8,7 @@ fn request(measurement: Measurement, rows: &[&[&str]]) -> Request {
         sent_by: None,
         measurement,
         coders: (0..rows[0].len()).map(|c| format!("Coder {}", c + 1)).collect(),
+        models: Vec::new(),
         categories: None,
         code: None,
         units: rows

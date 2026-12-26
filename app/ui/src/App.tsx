@@ -89,22 +89,28 @@ export function App() {
     };
   }, [follow, changes]);
 
-  const load = useCallback(async (path: string, sheet: string | null = null) => {
-    setError(null);
-    try {
-      const f = await invoke<Opened>('open_file', { path, sheet });
-      setFile(f);
-      setOutcome(null);
-      setDecided({});
-      setUnsaved(false);
-      setSaved('');
-      setRound(null);
-      setView('agreement');
-      setChoices(choicesFrom(f, f.kind === 'table' ? f.suggestion : asSent(f), 'krippendorff_alpha', true));
-    } catch (e) {
-      setError(String(e));
-    }
+  const show = useCallback((f: Opened) => {
+    setFile(f);
+    setOutcome(null);
+    setDecided({});
+    setUnsaved(false);
+    setSaved('');
+    setRound(null);
+    setView('agreement');
+    setChoices(choicesFrom(f, f.kind === 'table' ? f.suggestion : asSent(f), 'krippendorff_alpha', true));
   }, []);
+
+  const load = useCallback(
+    async (path: string, sheet: string | null = null) => {
+      setError(null);
+      try {
+        show(await invoke<Opened>('open_file', { path, sheet }));
+      } catch (e) {
+        setError(String(e));
+      }
+    },
+    [show],
+  );
 
   const loadProject = useCallback(async (path: string) => {
     setError(null);
@@ -143,7 +149,10 @@ export function App() {
     invoke<string | null>('started_with').then((p) => {
       if (p) openPath(p);
     });
-  }, [openPath]);
+    invoke<Opened | null>('received')
+      .then((f) => f && show(f))
+      .catch((e) => setError(String(e)));
+  }, [openPath, show]);
 
   const saveProject = useCallback(
     async (elsewhere = false): Promise<boolean> => {

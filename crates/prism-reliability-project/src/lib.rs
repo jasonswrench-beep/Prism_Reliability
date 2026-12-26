@@ -62,10 +62,11 @@ impl Source {
 
     /// The compared coders who are AI models, where the data says so.
     fn models(&self, coders: &[String]) -> Vec<String> {
-        match self {
-            Source::Table { table, .. } => import::models(table).into_iter().filter(|m| coders.contains(m)).collect(),
-            Source::Request { .. } => Vec::new(),
-        }
+        let all = match self {
+            Source::Table { table, .. } => import::models(table),
+            Source::Request { request, .. } => request.models.clone(),
+        };
+        all.into_iter().filter(|m| coders.contains(m)).collect()
     }
 }
 
