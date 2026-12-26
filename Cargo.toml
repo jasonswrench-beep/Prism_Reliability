@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/prism-reliability-core"]
+members = ["crates/prism-reliability-core", "crates/prism-reliability-import"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,11 @@ authors = ["Jason S. Wrench"]
 [workspace.dependencies]
 # The statistics shared with PrismQDA and PrismStatistics, published from openstage-core and pinned to a tag, so a
 # change there never moves this tool's numbers without a deliberate update and a passing R comparison.
+prism-reliability-core = { path = "crates/prism-reliability-core" }
 prismqda-stats = { git = "https://github.com/jasonswrench-beep/openstage-core", tag = "prismqda-stats-v1.1.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+csv = "1.4"
+encoding_rs = "0.8"
+calamine = "0.41"
+zip = { version = "9.5.1", default-features = false, features = ["deflate"] }

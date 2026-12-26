@@ -1,0 +1,27 @@
+[package]
+name = "prism-reliability-app"
+version = "0.1.0"
+description = "The Prism Reliability desktop app: a Tauri window around the core and the React interface."
+edition = "2021"
+rust-version = "1.92"
+license = "Apache-2.0"
+authors = ["Jason S. Wrench"]
+publish = false
+
+# Its own workspace, as in the other Prism apps, so testing the calculations does not build a window toolkit.
+[workspace]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+prism-reliability-import = { path = "../../crates/prism-reliability-import" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

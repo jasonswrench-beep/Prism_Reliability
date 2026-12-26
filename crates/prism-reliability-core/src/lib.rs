@@ -8,11 +8,12 @@
 //! Krippendorff's alpha for ordinal, interval and ratio data are here.
 
 pub mod alpha;
+pub mod apa;
 pub mod bootstrap;
 pub mod conventions;
 mod input;
 pub mod kappa;
 mod report;
 
-pub use input::{Measurement, Rating, Request, Settings, Unit, FORMAT};
+pub use input::{categories, Measurement, Rating, Request, Settings, Unit, FORMAT};
 pub use report::{analyze, Cause, Coefficient, Disagreement, HighAgreementLowKappa, Interval, Pair, PairValue, Report, Value};

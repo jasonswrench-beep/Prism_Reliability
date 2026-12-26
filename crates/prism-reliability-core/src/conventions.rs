@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Convention {
     pub name: String,
+    /// As cited in the text of a sentence, such as Koo and Li (2016).
+    pub cite: String,
     pub citation: String,
     /// From the lowest band up.
     pub bands: Vec<Band>,
@@ -30,17 +32,18 @@ impl Convention {
     }
 }
 
-fn convention(name: &str, citation: &str, lowest: &str, bands: &[(f64, bool, &str)]) -> Convention {
+fn convention(name: &str, year: u16, citation: &str, lowest: &str, bands: &[(f64, bool, &str)]) -> Convention {
     let mut all = vec![Band { label: lowest.into(), from: None, includes_from: false }];
     all.extend(bands.iter().map(|&(from, includes_from, label)| Band { label: label.into(), from: Some(from), includes_from }));
-    Convention { name: name.into(), citation: citation.into(), bands: all }
+    Convention { name: name.into(), cite: format!("{name} ({year})"), citation: citation.into(), bands: all }
 }
 
 /// The default for Krippendorff's alpha.
 pub fn krippendorff() -> Convention {
     convention(
         "Krippendorff",
-        "Krippendorff, K. (2004). Reliability in content analysis: Some common misconceptions and recommendations. Human Communication Research, 30(3), 411-433.",
+        2004,
+        "Krippendorff, K. (2004). Reliability in content analysis: Some common misconceptions and recommendations. Human Communication Research, 30(3), 411–433.",
         "below the lowest conceivable limit",
         &[(0.667, true, "tentative conclusions only"), (0.800, true, "reliable")],
     )
@@ -50,7 +53,8 @@ pub fn krippendorff() -> Convention {
 pub fn landis_koch() -> Convention {
     convention(
         "Landis and Koch",
-        "Landis, J. R., & Koch, G. G. (1977). The measurement of observer agreement for categorical data. Biometrics, 33(1), 159-174.",
+        1977,
+        "Landis, J. R., & Koch, G. G. (1977). The measurement of observer agreement for categorical data. Biometrics, 33(1), 159–174.",
         "poor",
         &[(0.0, true, "slight"), (0.20, false, "fair"), (0.40, false, "moderate"), (0.60, false, "substantial"), (0.80, false, "almost perfect")],
     )
@@ -60,10 +64,21 @@ pub fn landis_koch() -> Convention {
 pub fn koo_li() -> Convention {
     convention(
         "Koo and Li",
-        "Koo, T. K., & Li, M. Y. (2016). A guideline of selecting and reporting intraclass correlation coefficients for reliability research. Journal of Chiropractic Medicine, 15(2), 155-163.",
+        2016,
+        "Koo, T. K., & Li, M. Y. (2016). A guideline of selecting and reporting intraclass correlation coefficients for reliability research. Journal of Chiropractic Medicine, 15(2), 155–163.",
         "poor",
         &[(0.50, true, "moderate"), (0.75, true, "good"), (0.90, false, "excellent")],
     )
+}
+
+/// The convention shown unless the user chooses another. None for percent agreement, which has no convention here.
+pub fn default_for(c: crate::Coefficient) -> Option<Convention> {
+    use crate::Coefficient::*;
+    match c {
+        PercentAgreement => None,
+        KrippendorffAlpha => Some(krippendorff()),
+        CohenKappa | KappaLinear | KappaQuadratic | ScottPi | FleissKappa => Some(landis_koch()),
+    }
 }
 
 #[cfg(test)]

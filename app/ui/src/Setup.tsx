@@ -1,0 +1,208 @@
+// The setup panel: how to read the file, the level of measurement and the interval.
+
+import { useId, useState } from 'react';
+import { assign, ROLES, type Role, type Shape } from './roles';
+import type { Coefficient, Measurement, Opened, Settings } from './types';
+import { LEVELS, plural } from './words';
+
+export interface Choices {
+  shape: Shape;
+  roles: Role[];
+  /** Missing codes as typed, separated by commas. */
+  missing: string;
+  level: Measurement;
+  /** The ordinal scale from lowest to highest. */
+  categories: string[] | null;
+  /** The categories in the data. Any other in `categories` was added by the user. */
+  found?: string[];
+  settings: Settings;
+  /** The coefficient that leads the results and the write-up. */
+  lead: Coefficient;
+  /** Whether the write-up describes the value in a convention's words. */
+  described: boolean;
+}
+
+interface Props {
+  file: Opened;
+  choices: Choices;
+  problem: string | null;
+  busy: boolean;
+  onChange: (change: Partial<Choices>) => void;
+  onSheet: (sheet: string) => void;
+  onCalculate: () => void;
+}
+
+export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCalculate }: Props) {
+  const id = useId();
+  return (
+    <form
+      className="setup"
+      aria-label="Setup"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!problem && !busy) onCalculate();
+      }}
+    >
+      <div className="scroll">
+        <h2>Setup</h2>
+        {file.kind === 'table' ? (
+          <>
+            <p className="hint">{plural(file.rows, 'row')} of data.</p>
+            {file.notes.map((n) => (
+              <p className="note" key={n}>
+                {n}
+              </p>
+            ))}
+            {file.sheets.length > 1 && (
+              <label className="field">
+                Sheet
+                <select value={file.sheet ?? ''} onChange={(e) => onSheet(e.target.value)}>
+                  {file.sheets.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <fieldset>
+              <legend>Layout</legend>
+              <Radio name={`${id}shape`} checked={c.shape === 'matrix'} label="One row per unit" hint="Each coder has a column." onPick={() => onChange({ shape: 'matrix', roles: c.roles.map((r) => (r === 'coder' ? 'none' : r)) })} />
+              <Radio name={`${id}shape`} checked={c.shape === 'long'} label="One row per unit and coder" hint="One column names the coder." onPick={() => onChange({ shape: 'long', roles: c.roles.map((r, j) => (r === 'ratings' && c.roles.indexOf('ratings') !== j ? 'none' : r)) })} />
+            </fieldset>
+            <table className="columns">
+              <caption>What each column holds</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Column</th>
+                  <th scope="col">Holds</th>
+                </tr>
+              </thead>
+              <tbody>
+                {file.columns.map((name, j) => (
+                  <tr key={j}>
+                    <th scope="row">
+                      {name}
+                      <span className="sample">{file.preview.map((r) => r[j]).filter(Boolean).slice(0, 3).join(', ')}</span>
+                    </th>
+                    <td>
+                      <select aria-label={`What ${name} holds`} value={c.roles[j]} onChange={(e) => onChange({ roles: assign(c.roles, c.shape, j, e.target.value as Role) })}>
+                        {ROLES[c.shape].map((r) => (
+                          <option key={r.role} value={r.role}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <label className="field">
+              Codes that mean "no rating"
+              <input value={c.missing} placeholder="Such as NA, 99" aria-describedby={`${id}missing`} onChange={(e) => onChange({ missing: e.target.value })} />
+              <span className="hint" id={`${id}missing`}>
+                Separate them with commas. Empty cells always count as no rating.
+              </span>
+            </label>
+          </>
+        ) : (
+          <p className="hint">
+            {plural(file.units, 'unit')} and {plural(file.coders.length, 'coder')}
+            {file.sent_by ? `, sent by ${file.sent_by}` : ''}.
+          </p>
+        )}
+        <fieldset>
+          <legend>Level of measurement</legend>
+          {(Object.keys(LEVELS) as Measurement[]).map((l) => (
+            <Radio key={l} name={`${id}level`} checked={c.level === l} label={LEVELS[l].name} hint={LEVELS[l].hint} onPick={() => onChange({ level: l })} />
+          ))}
+        </fieldset>
+        {c.level === 'ordinal' && c.categories && <Scale categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
+        <label className="field">
+          Confidence interval
+          <select value={c.settings.confidence} onChange={(e) => onChange({ settings: { ...c.settings, confidence: Number(e.target.value) } })}>
+            {[...new Set([0.9, 0.95, 0.99, c.settings.confidence])].sort().map((l) => (
+              <option key={l} value={l}>
+                {Math.round(l * 1000) / 10}%
+              </option>
+            ))}
+          </select>
+          <span className="hint">Bootstrap, {plural(c.settings.replications, 'resample')}.</span>
+        </label>
+      </div>
+      <div className="go">
+        {problem && (
+          <p className="problem" role="status">
+            {problem}
+          </p>
+        )}
+        <button type="submit" className="btn primary" aria-disabled={Boolean(problem) || busy}>
+          {busy ? 'Calculating…' : 'Calculate agreement'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function Radio({ name, checked, label, hint, onPick }: { name: string; checked: boolean; label: string; hint: string; onPick: () => void }) {
+  return (
+    <label className="radio">
+      <input type="radio" name={name} checked={checked} onChange={onPick} />
+      <span>
+        {label}
+        <span className="hint">{hint}</span>
+      </span>
+    </label>
+  );
+}
+
+/** The ordinal scale, put in order with buttons so it works by keyboard. */
+function Scale({ categories, found, onChange }: { categories: string[]; found: string[]; onChange: (c: string[]) => void }) {
+  const [added, setAdded] = useState('');
+  const [said, setSaid] = useState('');
+  const move = (i: number, by: number) => {
+    const next = [...categories];
+    [next[i], next[i + by]] = [next[i + by], next[i]];
+    onChange(next);
+    setSaid(`${categories[i]} is now ${i + by + 1} of ${next.length}.`);
+  };
+  const add = () => {
+    const name = added.trim();
+    if (!name || categories.includes(name)) return;
+    onChange([...categories, name]);
+    setSaid(`${name} added at the end.`);
+    setAdded('');
+  };
+  return (
+    <fieldset className="scale">
+      <legend>Order, from lowest to highest</legend>
+      <ol>
+        {categories.map((name, i) => (
+          <li key={name}>
+            <span className="name">{name}</span>
+            <button type="button" className="small" aria-label={`Move ${name} lower`} aria-disabled={i === 0} onClick={() => i > 0 && move(i, -1)}>
+              ↑
+            </button>
+            <button type="button" className="small" aria-label={`Move ${name} higher`} aria-disabled={i === categories.length - 1} onClick={() => i < categories.length - 1 && move(i, 1)}>
+              ↓
+            </button>
+            {!found.includes(name) && (
+              <button type="button" className="small" aria-label={`Remove ${name}`} onClick={() => onChange(categories.filter((x) => x !== name))}>
+                ×
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="add">
+        <input aria-label="A category nobody used" placeholder="A category nobody used" value={added} onChange={(e) => setAdded(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} />
+        <button type="button" className="btn" onClick={add}>
+          Add
+        </button>
+      </div>
+      <p className="hint">Weighted kappa counts the steps between categories, so include any that nobody used.</p>
+      <span className="sr" aria-live="polite">
+        {said}
+      </span>
+    </fieldset>
+  );
+}

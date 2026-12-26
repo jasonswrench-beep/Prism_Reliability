@@ -85,6 +85,14 @@ pub struct Request {
     pub settings: Settings,
 }
 
+/// The different ratings in the data: numbers in order, then words alphabetically.
+pub fn categories(r: &Request) -> Vec<String> {
+    let mut found: Vec<(f64, String)> = given(r).map(|(_, x)| (x.number().unwrap_or(f64::INFINITY), x.label())).collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    found.dedup_by(|a, b| a.1 == b.1);
+    found.into_iter().map(|f| f.1).collect()
+}
+
 /// Ratings as positions in `labels`.
 #[derive(Debug)]
 pub(crate) struct Coded {
@@ -116,7 +124,7 @@ pub(crate) fn code(r: &Request) -> Result<Coded, String> {
     }
     match r.measurement {
         Measurement::Interval | Measurement::Ratio => numbers(r),
-        Measurement::Nominal | Measurement::Ordinal => categories(r),
+        Measurement::Nominal | Measurement::Ordinal => scale(r),
     }
 }
 
@@ -140,7 +148,7 @@ fn numbers(r: &Request) -> Result<Coded, String> {
     Ok(Coded { labels: values.iter().map(|v| format!("{v}")).collect(), units, values })
 }
 
-fn categories(r: &Request) -> Result<Coded, String> {
+fn scale(r: &Request) -> Result<Coded, String> {
     let labels = match &r.categories {
         Some(list) => {
             if let Some((i, l)) = list.iter().enumerate().find(|(i, l)| list[..*i].contains(l)) {

@@ -115,3 +115,21 @@ fn unusable_requests_are_refused_in_plain_words() {
     nan.units[0].ratings[0] = Some(Rating::Number(f64::NAN));
     refused(nan, "not a finite number");
 }
+
+#[test]
+fn the_apa_paragraph_names_what_the_specification_asks_for() {
+    use prism_reliability_core::{apa, conventions};
+    let mut q = two(Measurement::Nominal, &[("yes", "yes", 20), ("yes", "no", 5), ("no", "yes", 10), ("no", "no", 15), ("no", "", 2)]);
+    q.settings.replications = 1000;
+    let r = analyze(&q).unwrap();
+    let c = conventions::default_for(Coefficient::CohenKappa).unwrap();
+    let p = apa::paragraph(&r, &q.settings, Coefficient::CohenKappa, Some(&c)).unwrap();
+    assert!(p.starts_with("Two coders rated 52 units using two categories. Cohen's kappa was κ\u{a0}=\u{a0}.40, 95% CI [."), "{p}");
+    assert!(p.contains("], based on the 50 units rated by both coders (of 52). Percent agreement was 70.0%. By the convention of Landis and Koch (1977), this value is described as \"fair.\""), "{p}");
+    assert!(p.contains("1,000 resamples") && p.ends_with(&format!("(Version {}).", r.version)), "{p}");
+    // Without a convention nothing is said about how good the value is.
+    assert!(!apa::paragraph(&r, &q.settings, Coefficient::CohenKappa, None).unwrap().contains("described"));
+    assert!(apa::paragraph(&r, &q.settings, Coefficient::PercentAgreement, None).unwrap_err().contains("never alone"));
+    let flat = two(Measurement::Nominal, &[("a", "a", 5)]);
+    assert!(apa::paragraph(&analyze(&flat).unwrap(), &flat.settings, Coefficient::KrippendorffAlpha, None).unwrap_err().contains("undefined"));
+}

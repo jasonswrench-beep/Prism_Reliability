@@ -1,0 +1,17 @@
+[package]
+name = "prism-reliability-import"
+description = "Reads coded data from CSV and Excel files into a reliability request."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+prism-reliability-core.workspace = true
+serde.workspace = true
+csv.workspace = true
+encoding_rs.workspace = true
+calamine.workspace = true
+zip.workspace = true

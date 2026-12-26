@@ -2,8 +2,8 @@
 
 # Prism Reliability
 
-Prism Reliability measures how well two or more coders or raters agree. It is in development: the calculation core is
-here, and the desktop app is not built yet.
+Prism Reliability measures how well two or more coders or raters agree. It is in development and has no
+installer yet.
 
 ## What the core computes
 
@@ -20,7 +20,25 @@ Every coefficient has a bootstrap confidence interval, and the two-coder kappas 
 also holds each pair of coders' confusion matrix, the units where coders disagree, and a warning when high percent
 agreement sits beside a low coefficient, with the likely cause.
 
+## The app
+
+Open a CSV or Excel file with one row per unit and a column for each coder, or one row for each unit and coder. The app
+guesses what each column holds, and you can correct it. Results show the main coefficient with its interval, every other
+coefficient that suits the data, the units where coders disagree, the confusion matrix and an APA-style paragraph.
+`examples/student-comments.csv` is invented data to try it with.
+
+To build it, with Rust and Node installed:
+
+```
+npm ci --prefix app/ui
+cd app/src-tauri
+../ui/node_modules/.bin/tauri build --no-bundle
+```
+
 ## Using it from another program
+
+Start the app with a file name to open that file. A `.json` file is read as a finished request in the form below, which
+is how another program hands over coded data.
 
 `analyze` takes a `Request` and returns a `Report`. Both read and write as JSON and carry a format number, so another
 Prism tool can hand over coded data. The smallest request:

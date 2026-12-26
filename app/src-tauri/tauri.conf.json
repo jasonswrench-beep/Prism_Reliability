@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Prism Reliability",
+  "version": "0.1.0",
+  "identifier": "io.github.jasonswrench-beep.prismreliability",
+  "build": {
+    "frontendDist": "../ui/dist",
+    "devUrl": "http://localhost:5327",
+    "beforeDevCommand": "npm --prefix ui run dev",
+    "beforeBuildCommand": "npm --prefix ui run build"
+  },
+  "app": {
+    "windows": [
+      { "title": "Prism Reliability", "width": 1280, "height": 840, "minWidth": 800, "minHeight": 560, "resizable": true }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Jason S. Wrench",
+    "copyright": "Copyright 2026 Jason S. Wrench. Apache License 2.0.",
+    "category": "Education",
+    "shortDescription": "Measure agreement between raters",
+    "icon": [
+      "../../assets/icons/Prism-Reliability-32.png",
+      "../../assets/icons/Prism-Reliability-128.png",
+      "../../assets/icons/Prism-Reliability-256.png",
+      "../../assets/icons/Prism-Reliability.ico",
+      "../../assets/icons/Prism-Reliability.icns"
+    ],
+    "licenseFile": "../../LICENSE"
+  }
+}
