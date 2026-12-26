@@ -27,12 +27,14 @@ fn caption(what: &str, number: usize, title: &str) -> String {
 }
 
 /// Rules above and below the header and below the last row, and no others.
-fn table(header: &[String], rows: &[Vec<String>]) -> String {
+fn table(header: &[String], rows: &[Vec<String>], note: bool) -> String {
     let longest = widths(header, rows);
     let all: f64 = longest.iter().sum();
     let widths: Vec<usize> = longest.iter().map(|l| (l / all * WIDE as f64) as usize).collect();
     // A short table stays on one page with its title.
     let style = if rows.len() <= 25 { "TableKept" } else { "TableText" };
+    // Many columns need smaller words to stay whole.
+    let small = if header.len() > 7 { "<w:sz w:val=\"16\"/>" } else { "" };
     let line = |cells: &[String], first: bool, last: bool| -> String {
         let rule = |side: &str, size: u8| format!("<w:{side} w:val=\"single\" w:sz=\"{size}\" w:space=\"0\" w:color=\"000000\"/>");
         let mut rules = String::new();
@@ -43,7 +45,7 @@ fn table(header: &[String], rows: &[Vec<String>]) -> String {
             rules += &rule("bottom", if last { 8 } else { 4 });
         }
         let rules = if rules.is_empty() { rules } else { format!("<w:tcBorders>{rules}</w:tcBorders>") };
-        let cells: String = cells.iter().zip(&widths).map(|(c, w)| format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{rules}</w:tcPr>{}</w:tc>", paragraph(if last { "TableText" } else { style }, &run(c, "")))).collect();
+        let cells: String = cells.iter().zip(&widths).map(|(c, w)| format!("<w:tc><w:tcPr><w:tcW w:w=\"{w}\" w:type=\"dxa\"/>{rules}</w:tcPr>{}</w:tc>", paragraph(if last && !note { "TableText" } else { style }, &run(c, small)))).collect();
         format!("<w:tr><w:trPr><w:cantSplit/>{}</w:trPr>{cells}</w:tr>", if first { "<w:tblHeader/>" } else { "" })
     };
     let grid: String = widths.iter().map(|w| format!("<w:gridCol w:w=\"{w}\"/>")).collect();
@@ -95,7 +97,7 @@ pub(crate) fn write(d: &Document) -> Result<Vec<u8>, String> {
             Block::Reference { text } => paragraph("Reference", &run(text, "")),
             Block::Table { number, title, header, rows, note } => {
                 let note = if note.is_empty() { String::new() } else { run("Note.", "<w:i/>") + &run(&format!(" {note}"), "") };
-                caption("Table", *number, title) + &table(header, rows) + &paragraph("TableNote", &note)
+                caption("Table", *number, title) + &table(header, rows, !note.is_empty()) + &paragraph("TableNote", &note)
             }
             Block::Figure { number, title, alt, svg } => {
                 let (bytes, width, height) = png(svg, 3.0).ok_or("The chart could not be drawn.")?;
