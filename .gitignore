@@ -1,0 +1,10 @@
+# Rust build output
+/target/
+
+# The original design archive; its contents are tracked in assets/.
+/Prism-Reliability.zip
+
+# Local tool settings
+/.claude/
+
+Rplots.pdf

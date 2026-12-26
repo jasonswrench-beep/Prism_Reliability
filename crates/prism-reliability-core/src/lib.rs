@@ -1,0 +1,18 @@
+//! The numerical core of Prism Reliability: agreement between two or more coders.
+//!
+//! [`analyze`] takes a [`Request`] (coders, units and their ratings) and returns a [`Report`]. Both are plain data that
+//! reads and writes as JSON and carries a format number, so the desktop app and any other Prism tool that wants to hand
+//! over coded data (PrismStatistics, PrismQDA) use the same door.
+//!
+//! The nominal coefficients come from `prismqda-stats`, which PrismQDA and PrismStatistics also use. Weighted kappa and
+//! Krippendorff's alpha for ordinal, interval and ratio data are here.
+
+pub mod alpha;
+pub mod bootstrap;
+pub mod conventions;
+mod input;
+pub mod kappa;
+mod report;
+
+pub use input::{Measurement, Rating, Request, Settings, Unit, FORMAT};
+pub use report::{analyze, Cause, Coefficient, Disagreement, HighAgreementLowKappa, Interval, Pair, PairValue, Report, Value};

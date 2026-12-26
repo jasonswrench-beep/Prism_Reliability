@@ -1,0 +1,4 @@
+# The shared statistics crate comes from the openstage-core repository. Fetching it with git rather than cargo's own
+# client uses the credentials git already has.
+[net]
+git-fetch-with-cli = true
