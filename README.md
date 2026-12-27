@@ -2,8 +2,8 @@
 
 # Prism Reliability
 
-Prism Reliability measures how well two or more coders or raters agree. It is in development and has
-not been released.
+Prism Reliability measures how well two or more coders or raters agree. Installers for Windows and for Macs with Apple
+silicon are on the [releases page](https://github.com/jasonswrench-beep/Prism_Reliability/releases).
 
 ## What the core computes
 
@@ -21,7 +21,6 @@ not been released.
 | Krippendorff's alpha with MASI or Jaccard distance | Sets of codes, where a unit can carry several | Two or more, with missing ratings |
 | Pearson's correlation (shown as association, not agreement) | Interval, ratio | Two |
 | Spearman's correlation (the same) | Ordinal, interval, ratio | Two |
-
 | Krippendorff's alphas for unitizing: overall, marked or not, and codes where both marked | Passages that coders cut themselves | Two or more |
 
 Every coefficient has a bootstrap confidence interval. Some have a second interval from a formula: asymptotic for the
