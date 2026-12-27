@@ -101,6 +101,9 @@ cd app/src-tauri
 `app/BUILD-INSTALLER.ps1` makes the Windows installer. It builds only from a commit tagged with the version, with nothing
 left uncommitted.
 
+The Mac installer, for Apple silicon and macOS 13 or later, is built, signed and notarized on GitHub by
+`.github/workflows/mac.yml`. It also opens the finished app once with an example file.
+
 ## Using it from another program
 
 Start the app with a file name to open that file, whether data or a project. A `.json` file is read as a finished request
