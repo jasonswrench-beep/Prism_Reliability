@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { problemWith } from './Passages';
 import { assign, columnsFrom, rolesOf } from './roles';
 import type { Mapping, Pair, Positions, Report } from './types';
-import { commonest, leading, num, percent, sharesFrom, sharesIn, signed, today, unknown, weakest } from './words';
+import { asFileName, commonest, leading, num, percent, sharesFrom, sharesIn, signed, today, unknown, weakest } from './words';
 
 const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null } as Mapping;
 
@@ -75,4 +75,10 @@ test('passages need their columns, usable lengths and a usable minimum', () => {
   assert.match(problemWith({ ...p, columns: { ...columns, end: null } })!, /starts and ends/);
   assert.match(problemWith({ ...p, lengths: { A: 9, B: NaN } })!, /length of B/);
   assert.match(problemWith({ ...p, settings: { ...p.settings, minimum: NaN } })!, /minimum/);
+});
+
+test('a suggested file name never leads to a folder', () => {
+  assert.equal(asFileName('student comments', 'Data'), 'student comments');
+  for (const name of ['\\\\host\\share\\x', '//host/share/x', 'C:\\x', '..\\..\\x', 'a\u0000b']) assert.doesNotMatch(asFileName(name, 'Data'), /[\\/:\u0000]/);
+  assert.equal(asFileName('\\\\', 'Data'), 'Data');
 });

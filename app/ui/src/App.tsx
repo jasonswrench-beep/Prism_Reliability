@@ -12,7 +12,7 @@ import { columnsFrom, rolesOf } from './roles';
 import { Ask, RoundDetails, Rounds } from './Rounds';
 import { Setup, type Choices } from './Setup';
 import type { Coefficient, Details, Found, Keep, KeepPassages, Mapping, Opened, OpenedPassages, OpenedRound, Outcome, PassageOutcome, Positions, ProjectView, Resolution } from './types';
-import { leading, sharesIn, today } from './words';
+import { asFileName, leading, sharesIn, today } from './words';
 
 const DEFAULTS = { confidence: 0.95, replications: 10000, seed: 20261226, high_agreement: 0.8, low_coefficient: 0.6 };
 
@@ -335,7 +335,7 @@ export function App() {
 
   const saveResolved = async (): Promise<boolean> => {
     if (!outcome || !file) return false;
-    const path = await chooseWhere({ title: 'Save agreed codes', defaultPath: `${file.name.replace(/\.[^.]*$/, '').replace(/ agreed$/, '')} agreed.csv`, filters: [{ name: 'CSV file', extensions: ['csv'] }] });
+    const path = await chooseWhere({ title: 'Save agreed codes', defaultPath: `${asFileName(file.name.replace(/\.[^.]*$/, '').replace(/ agreed$/, ''), 'Data')} agreed.csv`, filters: [{ name: 'CSV file', extensions: ['csv'] }] });
     if (!path) return false;
     setError(null);
     try {

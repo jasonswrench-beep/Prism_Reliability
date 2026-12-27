@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { save as chooseWhere } from '@tauri-apps/plugin-dialog';
 import { useEffect, useId, useState } from 'react';
 import type { Coefficient, Keep, KeepPassages, ProjectView } from './types';
-import { today } from './words';
+import { asFileName, today } from './words';
 
 const PARTS = [
   { key: 'log', name: 'Reliability log over the rounds', hint: 'A table and chart of each round, and each code from round to round.' },
@@ -87,7 +87,7 @@ export function Report({ project, open, openPassages, follow, changes }: Props) 
 
   const save = async () => {
     const name = FORMATS.find((f) => f.format === format)!.name;
-    const path = await chooseWhere({ title: 'Save the report', defaultPath: `${title.replace(/[\\/:*?"<>|]/g, ' ').trim() || 'Reliability report'}.${format}`, filters: [{ name, extensions: [format] }] });
+    const path = await chooseWhere({ title: 'Save the report', defaultPath: `${asFileName(title, 'Reliability report')}.${format}`, filters: [{ name, extensions: [format] }] });
     if (!path) return;
     setSaid({ text: 'Saving…', bad: false });
     try {

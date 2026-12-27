@@ -181,3 +181,7 @@ export function today(): string {
 /** The codes typed for a unit that nobody used, which may be misspelled. */
 export const unknown = (typed: string, codes: string[]): string[] =>
   typed.split(';').map((c) => c.trim()).filter((c) => c && c !== 'No code' && !codes.includes(c));
+
+/** A name to suggest in a save window. Names can come from a project someone else made, and one written as a path would make
+ *  the window open that folder, even one on another computer. */
+export const asFileName = (name: string, otherwise: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim() || otherwise;
