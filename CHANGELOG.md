@@ -1,5 +1,13 @@
 # Changes
 
+## 0.2.0
+
+- Agreement on where coders start and stop a passage, for coders who marked their own passages in whole documents: on the
+  passages and their codes together, on what was marked, on the codes where two coders marked the same words, and on each
+  code by itself. It reads PrismQDA's exports and any file with a row for each passage.
+- The results list every stretch where coders differ, with its words. The check can be kept in a project and reported.
+- A project with such a check opens in this version and later ones only.
+
 ## 0.1.0
 
 The first version.

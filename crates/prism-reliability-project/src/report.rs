@@ -1,12 +1,13 @@
 //! A report on one or more rounds: chosen parts, laid out once and written in any format.
 
+use prism_reliability_core::passages::{self, Measure};
 use prism_reliability_core::{apa, conventions, Coefficient, Interval, Measurement, Test};
 use prism_reliability_import::{to_csv, Table as Sheet};
 use serde::{Deserialize, Serialize};
 
 use crate::drift::follow;
 use crate::log::{level, log};
-use crate::{docx, html, in_print, pdf, percent, plural, Project, Round};
+use crate::{docx, html, in_print, pdf, percent, place, plural, Details, PassageCheck, Project, Round, Source};
 
 /// What goes in, for each round.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -130,9 +131,6 @@ fn interval(c: Coefficient, i: Option<&Interval>) -> String {
 }
 
 pub(crate) fn document(p: &Project, plan: &Plan) -> Result<Document, String> {
-    if p.rounds.is_empty() {
-        return Err("Choose at least one round for the report.".into());
-    }
     let mut w = Writer::default();
     plan.opening.lines().map(str::trim).filter(|l| !l.is_empty()).for_each(|l| w.paragraph(l));
     let mut references: Vec<String> = Vec::new();
@@ -141,6 +139,9 @@ pub(crate) fn document(p: &Project, plan: &Plan) -> Result<Document, String> {
     }
     for r in &p.rounds {
         round(&mut w, r, p.threshold, plan, &mut references)?;
+    }
+    for c in &p.passages {
+        passage_check(&mut w, c, plan, &mut references)?;
     }
     if !references.is_empty() {
         references.sort();
@@ -205,12 +206,8 @@ fn reliability_log(w: &mut Writer, p: &Project, plan: &Plan) {
     }
 }
 
-fn round(w: &mut Writer, r: &Round, threshold: Option<f64>, plan: &Plan, references: &mut Vec<String>) -> Result<(), String> {
-    let (d, x, s) = (&r.details, &r.report, &r.mapping.settings);
-    let parts = &plan.parts;
-    if !(parts.write_up || parts.coefficients || parts.categories || parts.pairs || parts.confusion || parts.drift || parts.disagreements) {
-        return Ok(());
-    }
+/// A round's name and what is known about it.
+fn about(w: &mut Writer, d: &Details, source: &Source, coders: &[String]) {
     w.heading(2, &d.name);
     let mut facts = Vec::new();
     if !d.date.is_empty() {
@@ -219,14 +216,109 @@ fn round(w: &mut Writer, r: &Round, threshold: Option<f64>, plan: &Plan, referen
     if !d.codebook.is_empty() {
         facts.push(format!("Codebook {}", d.codebook));
     }
-    facts.push(format!("Data: {}", r.source.name()));
-    facts.push(format!("Coders: {}", x.coders.join(", ")));
+    facts.push(format!("Data: {}", source.name()));
+    facts.push(format!("Coders: {}", coders.join(", ")));
     w.blocks.push(Block::Aside { text: facts.join(" · ") });
     d.note.lines().map(str::trim).filter(|l| !l.is_empty()).for_each(|l| w.paragraph(l));
-    let models = r.source.models(&x.coders);
+    let models = source.models(coders);
     if !models.is_empty() {
         w.caution(format!("{} {} an AI model. Agreement with a model is not reliability between people.", models.join(" and "), if models.len() == 1 { "is" } else { "are each" }));
     }
+}
+
+/// Agreement on where passages start and stop. It has no log, confusion matrix or drift.
+fn passage_check(w: &mut Writer, c: &PassageCheck, plan: &Plan, references: &mut Vec<String>) -> Result<(), String> {
+    let (d, x, s) = (&c.details, &c.report, &c.positions.settings);
+    let parts = &plan.parts;
+    if !(parts.write_up || parts.coefficients || parts.categories || parts.pairs || parts.disagreements) {
+        return Ok(());
+    }
+    about(w, d, &c.source, &x.coders);
+    let print = |v: Option<f64>| v.map_or("Undefined".into(), in_print);
+    let limits = |i: Option<&Interval>| i.map_or(NONE.into(), |i| format!("[{}, {}]", in_print(i.low), in_print(i.high)));
+    let level = format!("{}% bootstrap CI", level(s.confidence));
+    if parts.write_up {
+        match passages::paragraph(x, s) {
+            Ok(text) => {
+                w.paragraph(text);
+                references.push(passages::REFERENCE.into());
+            }
+            Err(why) => w.caution(why),
+        }
+    }
+    if parts.coefficients {
+        let above = s.minimum.map(|m| format!("Above {}", apa::minimum(m)));
+        let mut header = vec!["Coefficient", "Symbol", "Value", &level];
+        header.extend(above.as_deref());
+        let rows = x
+            .values
+            .iter()
+            .map(|v| {
+                let mut row = vec![v.measure.name().to_string(), v.measure.symbol().into(), print(v.value), limits(v.bootstrap.as_ref())];
+                if above.is_some() {
+                    row.push(v.against.as_ref().map_or(NONE.into(), |a| format!("{}: {}", if a.above(s.confidence) { "Yes" } else { "Not shown" }, apa::tested(a))));
+                }
+                row
+            })
+            .collect();
+        let mut note = if x.values.iter().any(|v| v.bootstrap.is_some()) {
+            format!("CI = confidence interval, from {} of documents, with seed {}.", plural(s.replications, "resample"), s.seed)
+        } else {
+            format!("CI = confidence interval. An interval needs at least {} documents.", passages::FEWEST_FOR_INTERVAL)
+        };
+        if let Some(why) = x.values.iter().filter(|v| v.measure != Measure::Marking).find_map(|v| v.undefined_because.as_ref()) {
+            note += &format!(" {why}");
+        }
+        w.table(format!("Agreement on Passages in {}", d.name), &header, rows, note);
+    }
+    if parts.categories {
+        let mut header = vec!["Code".to_string()];
+        header.extend(x.coders.iter().map(|c| format!("Passages by {c}")));
+        header.extend(["Alpha".into(), level.clone()]);
+        let rows = x.by_code.iter().map(|k| std::iter::once(x.codes[k.code].clone()).chain(k.passages.iter().map(usize::to_string)).chain([print(k.value), limits(k.bootstrap.as_ref())]).collect()).collect();
+        w.table(format!("Agreement on the Passages of Each Code in {}", d.name), &header.iter().map(String::as_str).collect::<Vec<_>>(), rows, "Each code is taken alone: a stretch has it or does not.");
+    }
+    if parts.pairs && x.pairs.len() > 1 {
+        let mut header = vec!["Coders", "Documents"];
+        header.extend(Measure::ALL.map(Measure::name));
+        let rows = x.pairs.iter().map(|p| [format!("{} and {}", x.coders[p.first], x.coders[p.second]), p.documents.to_string()].into_iter().chain(p.values.map(print)).collect()).collect();
+        w.table(format!("Each Pair of Coders for Passages in {}", d.name), &header, rows, "Documents are those both coded.");
+    }
+    if parts.disagreements {
+        if x.differences.is_empty() {
+            w.paragraph("Coders marked the same stretches and gave them the same codes.");
+            return Ok(());
+        }
+        let documents = c.request()?.documents;
+        let mut header = vec!["Document", "From", "To", "Text"];
+        header.extend(x.coders.iter().map(String::as_str));
+        let rows = x
+            .differences
+            .iter()
+            .map(|q| {
+                let from = &documents[q.document];
+                let (start, end) = c.positions.shown(q.start, q.end);
+                let mut row = vec![from.id.clone(), place(start), place(end), passages::words(from, q.start, q.end).unwrap_or_default()];
+                row.extend(q.codes.iter().map(|k| match k {
+                    None => NONE.into(),
+                    Some(k) if k.is_empty() => "Not marked".into(),
+                    Some(k) => k.iter().map(|&k| x.codes[k].as_str()).collect::<Vec<_>>().join("; "),
+                }));
+                row
+            })
+            .collect();
+        w.table(format!("Stretches Where Coders Differed in {}", d.name), &header, rows, "A dash marks a coder who did not code the document.");
+    }
+    Ok(())
+}
+
+fn round(w: &mut Writer, r: &Round, threshold: Option<f64>, plan: &Plan, references: &mut Vec<String>) -> Result<(), String> {
+    let (d, x, s) = (&r.details, &r.report, &r.mapping.settings);
+    let parts = &plan.parts;
+    if !(parts.write_up || parts.coefficients || parts.categories || parts.pairs || parts.confusion || parts.drift || parts.disagreements) {
+        return Ok(());
+    }
+    about(w, d, &r.source, &x.coders);
 
     if parts.write_up {
         let convention = conventions::default_for(r.lead).filter(|_| r.described);
@@ -426,6 +518,30 @@ fn numbers(p: &Project) -> Result<Vec<u8>, String> {
             }
         }
     }
+    for c in &p.passages {
+        let x = &c.report;
+        let number = |x: Option<f64>| x.map(|x| x.to_string()).unwrap_or_default();
+        let mut add = |result: &str, name: &str, measure: &str, value: Option<f64>, i: Option<&Interval>, documents: usize| {
+            let mut row = vec![c.details.name.clone(), c.details.date.clone(), c.details.codebook.clone(), "nominal".into(), String::new(), result.into(), name.into(), measure.into(), number(value)];
+            row.extend([number(i.map(|i| i.low)), number(i.map(|i| i.high)), i.map(|_| c.positions.settings.confidence.to_string()).unwrap_or_default(), i.map(|_| "bootstrap".into()).unwrap_or_default(), documents.to_string()]);
+            rows.push(row);
+        };
+        for v in &x.values {
+            add("Passages", "All documents", v.measure.name(), v.value, v.bootstrap.as_ref(), x.compared);
+            if let Some(a) = &v.against {
+                add("Passages", "All documents", &format!("{}: share of resamples below {}", v.measure.name(), a.minimum), Some(a.p), None, x.compared);
+            }
+        }
+        add("Passages", "All documents", "Share of the length where two coders did the same", Some(x.same), None, x.compared);
+        for k in &x.by_code {
+            add("Passages of one code", &x.codes[k.code], "Alpha for this code alone", k.value, k.bootstrap.as_ref(), x.compared);
+        }
+        for q in &x.pairs {
+            for (m, v) in Measure::ALL.into_iter().zip(q.values) {
+                add("Passages, pair", &format!("{} and {}", x.coders[q.first], x.coders[q.second]), m.name(), v, None, q.documents);
+            }
+        }
+    }
     to_csv(&Sheet { columns: columns.map(String::from).to_vec(), rows, ..Sheet::default() })
 }
 
@@ -447,14 +563,25 @@ fn json(p: &Project, plan: &Plan) -> Result<Vec<u8>, String> {
         date: &'a str,
         threshold: Option<f64>,
         rounds: Vec<One<'a>>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        passages: Vec<Passages<'a>>,
     }
+    #[derive(Serialize)]
+    struct Passages<'a> {
+        #[serde(flatten)]
+        details: &'a crate::Details,
+        data: &'a str,
+        settings: &'a prism_reliability_core::Settings,
+        report: &'a passages::Report,
+    }
+    let passages = p.passages.iter().map(|c| Passages { details: &c.details, data: c.source.name(), settings: &c.positions.settings, report: &c.report }).collect();
     let rounds = p.rounds.iter().map(|r| One { details: &r.details, data: r.source.name(), settings: &r.mapping.settings, report: &r.report }).collect();
-    serde_json::to_vec_pretty(&All { format: crate::FORMAT, made_by: format!("Prism Reliability {}", env!("CARGO_PKG_VERSION")), title: &plan.title, date: &plan.date, threshold: p.threshold, rounds }).map_err(|e| e.to_string())
+    serde_json::to_vec_pretty(&All { format: crate::FORMAT, made_by: format!("Prism Reliability {}", env!("CARGO_PKG_VERSION")), title: &plan.title, date: &plan.date, threshold: p.threshold, rounds, passages }).map_err(|e| e.to_string())
 }
 
 /// The report on every round of `p`. CSV and JSON hold all the numbers, whatever parts are chosen.
 pub fn write(p: &Project, plan: &Plan, format: Format) -> Result<Vec<u8>, String> {
-    if p.rounds.is_empty() {
+    if p.rounds.is_empty() && p.passages.is_empty() {
         return Err("Choose at least one round for the report.".into());
     }
     match format {

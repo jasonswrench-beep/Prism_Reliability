@@ -1,9 +1,9 @@
 // The setup panel: how to read the file, the level of measurement and the interval.
 
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { NumberBox } from './Rounds';
 import { assign, ROLES, type Role, type Shape } from './roles';
-import type { Coefficient, Measurement, Opened, Settings, Several } from './types';
+import type { Coefficient, Measurement, Opened, OpenedTable, Settings, Several } from './types';
 import { LEVELS, plural } from './words';
 
 export interface Choices {
@@ -31,6 +31,8 @@ export interface Choices {
 
 interface Props {
   file: Opened;
+  /** What comes before the choices for the file. */
+  top: ReactNode;
   choices: Choices;
   problem: string | null;
   busy: boolean;
@@ -39,7 +41,7 @@ interface Props {
   onCalculate: () => void;
 }
 
-export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCalculate }: Props) {
+export function Setup({ file, top, choices: c, problem, busy, onChange, onSheet, onCalculate }: Props) {
   const id = useId();
   return (
     <form
@@ -60,16 +62,8 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
                 {n}
               </p>
             ))}
-            {file.sheets.length > 1 && (
-              <label className="field">
-                Sheet
-                <select value={file.sheet ?? ''} onChange={(e) => onSheet(e.target.value)}>
-                  {file.sheets.map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-            )}
+            <Sheets file={file} onSheet={onSheet} />
+            {top}
             {c.shape === 'prism_qda' ? (
               <fieldset>
                 <legend>Which passages are the same unit</legend>
@@ -152,26 +146,7 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
         </fieldset>
         {c.level === 'nominal' && (file.kind === 'table' || file.several) && <SeveralCodes choices={c} fixed={file.kind === 'request'} onChange={onChange} />}
         {(c.level === 'ordinal' || (c.level === 'nominal' && !c.several)) && c.categories && <Scale key={c.level} ordered={c.level === 'ordinal'} categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
-        <label className="field">
-          Confidence interval
-          <select value={c.settings.confidence} onChange={(e) => onChange({ settings: { ...c.settings, confidence: Number(e.target.value) } })}>
-            {[...new Set([0.9, 0.95, 0.99, c.settings.confidence])].sort().map((l) => (
-              <option key={l} value={l}>
-                {Math.round(l * 1000) / 10}%
-              </option>
-            ))}
-          </select>
-          <span className="hint">Bootstrap, {plural(c.settings.replications, 'resample')}.</span>
-        </label>
-        <NumberBox
-          label="Test against a minimum"
-          placeholder="No test"
-          hint="Checks whether agreement is above a number your team chooses, such as 0.7."
-          wrong="Type a number above 0 and below 1, such as 0.7."
-          value={c.settings.minimum ?? null}
-          valid={(v) => v > 0 && v < 1}
-          onChange={(minimum) => onChange({ settings: { ...c.settings, minimum } })}
-        />
+        <Precision settings={c.settings} of="units" onChange={(settings) => onChange({ settings })} />
       </div>
       <div className="go">
         {problem && (
@@ -184,6 +159,50 @@ export function Setup({ file, choices: c, problem, busy, onChange, onSheet, onCa
         </button>
       </div>
     </form>
+  );
+}
+
+export function Sheets({ file, onSheet }: { file: OpenedTable; onSheet: (sheet: string) => void }) {
+  if (file.sheets.length < 2) return null;
+  return (
+    <label className="field">
+      Sheet
+      <select value={file.sheet ?? ''} onChange={(e) => onSheet(e.target.value)}>
+        {file.sheets.map((s) => (
+          <option key={s}>{s}</option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** The interval and the test against a minimum. */
+export function Precision({ settings: s, of, onChange }: { settings: Settings; of: string; onChange: (s: Settings) => void }) {
+  return (
+    <>
+      <label className="field">
+        Confidence interval
+        <select value={s.confidence} onChange={(e) => onChange({ ...s, confidence: Number(e.target.value) })}>
+          {[...new Set([0.9, 0.95, 0.99, s.confidence])].sort().map((l) => (
+            <option key={l} value={l}>
+              {Math.round(l * 1000) / 10}%
+            </option>
+          ))}
+        </select>
+        <span className="hint">
+          Bootstrap, {plural(s.replications, 'resample')} of {of}.
+        </span>
+      </label>
+      <NumberBox
+        label="Test against a minimum"
+        placeholder="No test"
+        hint="Checks whether agreement is above a number your team chooses, such as 0.7."
+        wrong="Type a number above 0 and below 1, such as 0.7."
+        value={s.minimum ?? null}
+        valid={(v) => v > 0 && v < 1}
+        onChange={(minimum) => onChange({ ...s, minimum })}
+      />
+    </>
   );
 }
 
@@ -231,7 +250,7 @@ function SeveralCodes({ choices: c, fixed, onChange }: { choices: Choices; fixed
   );
 }
 
-function Radio({ name, checked, label, hint, onPick }: { name: string; checked: boolean; label: string; hint: string; onPick: () => void }) {
+export function Radio({ name, checked, label, hint, onPick }: { name: string; checked: boolean; label: string; hint: string; onPick: () => void }) {
   return (
     <label className="radio">
       <input type="radio" name={name} checked={checked} onChange={onPick} />

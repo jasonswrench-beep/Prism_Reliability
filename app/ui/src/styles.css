@@ -106,6 +106,11 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 6
 legend, .field { font-weight: 600; }
 legend { padding: 0 0 4px; }
 .field { display: grid; gap: 4px; align-content: start; }
+.field.plain { font-weight: 500; }
+.results > .hint + .headline { margin-top: 12px; }
+.results h3 { font-size: 15px; margin: 8px 0; }
+.scroll details { display: grid; gap: 10px; }
+.scroll details > .field { margin-top: 10px; }
 .field.inline { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 select, input:not([type]), input[type='date'], textarea { font-weight: 400; background: #fff; border: 1px solid var(--control); border-radius: 8px; padding: 6px 8px; min-width: 0; width: 100%; }
 .inline select { width: auto; max-width: 100%; }
@@ -153,7 +158,7 @@ caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
 .matrix td.agree { background: color-mix(in srgb, #7c9cf0 var(--share), #fff); font-weight: 700; }
 
 .paper { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; margin: 14px 0; padding: 20px 24px; max-width: 75ch; font: 16px/1.7 Georgia, 'Times New Roman', serif; user-select: text; }
-.paper h3 { font: 600 13px/1.5 'Inter Variable', 'Segoe UI', sans-serif; margin: 14px 0 4px; }
+.paper h3, .paper h4 { font: 600 13px/1.5 'Inter Variable', 'Segoe UI', sans-serif; margin: 14px 0 4px; }
 .hanging { padding-left: 2em; text-indent: -2em; }
 
 @media (max-width: 860px) { .work { grid-template-columns: 300px minmax(0, 1fr); } }

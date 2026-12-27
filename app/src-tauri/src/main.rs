@@ -12,13 +12,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+use prism_reliability_project::data::core::passages;
 use prism_reliability_project::data::core::plan::{self, Needed, Plan};
 use prism_reliability_project::data::core::{self, analyze, apa, conventions, Coefficient, Measurement, Report, Request, Settings};
-use prism_reliability_project::data::{self as import, Mapping, Resolution, Table};
+use prism_reliability_project::data::{self as import, Mapping, Positions, Resolution, Table};
 use prism_reliability_project::drift::Drift;
 use prism_reliability_project::log::Log;
 use prism_reliability_project::report::{self, Format};
-use prism_reliability_project::{drift, log, on_screen, Details, Project, Round, Source};
+use prism_reliability_project::{drift, log, on_screen, Details, PassageCheck, Project, Round, Source};
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 
@@ -35,7 +36,7 @@ const PREVIEW_ROWS: usize = 8;
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 enum Opened {
-    Table { name: String, path: String, sheet: Option<String>, sheets: Vec<String>, columns: Vec<String>, rows: usize, preview: Vec<Vec<String>>, notes: Vec<String>, suggestion: Mapping },
+    Table { name: String, path: String, sheet: Option<String>, sheets: Vec<String>, columns: Vec<String>, rows: usize, preview: Vec<Vec<String>>, notes: Vec<String>, suggestion: Mapping, positions: Positions, places: bool },
     Request { name: String, sent_by: Option<String>, measurement: Measurement, coders: Vec<String>, units: usize, categories: Option<Vec<String>>, several: bool, code: Option<String>, settings: Settings },
 }
 
@@ -142,6 +143,8 @@ fn describe(source: &Source, path: &str) -> Opened {
             preview: t.rows.iter().take(PREVIEW_ROWS).cloned().collect(),
             notes: t.notes.clone(),
             suggestion: import::suggest(t),
+            places: import::suggest_positions(t).is_some(),
+            positions: import::suggest_positions(t).unwrap_or_else(Positions::unknown),
         },
         Source::Request { name, request: r } => {
             Opened::Request { name: name.clone(), sent_by: r.sent_by.clone(), measurement: r.measurement, coders: r.coders.clone(), units: r.units.len(), categories: r.categories.clone(), several: core::has_sets(r), code: r.code.clone(), settings: r.settings.clone() }
@@ -244,6 +247,78 @@ fn follow(ask: Ask, coefficient: Coefficient, size: usize, app: State<'_, App>) 
     drift::follow(&r, coefficient, size, threshold, on_screen)
 }
 
+/// What a file of passages holds when read as the window asks.
+#[derive(Serialize)]
+struct PassagesFound {
+    coders: Vec<String>,
+    documents: Result<Vec<DocumentFound>, String>,
+}
+
+#[derive(Serialize)]
+struct DocumentFound {
+    id: String,
+    /// Where its last passage ends.
+    end: f64,
+    /// Its length, where the file says.
+    length: Option<f64>,
+}
+
+#[tauri::command(async)]
+fn passages_found(positions: Positions, app: State<'_, App>) -> Result<PassagesFound, String> {
+    match held(&app.open).as_ref().ok_or(NOTHING)? {
+        Source::Table { table: t, .. } => Ok(PassagesFound {
+            coders: import::passage_coders(t, &positions),
+            documents: import::documents(t, &positions).map(|all| all.into_iter().map(|(id, end, length)| DocumentFound { id, end, length }).collect()),
+        }),
+        Source::Request { .. } => Err(NOTHING.into()),
+    }
+}
+
+/// Agreement on passages, with everything said about it.
+#[derive(Serialize)]
+struct PassageOutcome {
+    report: passages::Report,
+    /// Each difference's place as the file counts, and its words, in the order of the report's list.
+    places: Vec<PlaceWords>,
+    paragraph: Result<String, String>,
+    reference: &'static str,
+    /// The result of the test against the minimum, in the order of the report's values.
+    tested: Vec<Option<TestedPassages>>,
+}
+
+#[derive(Serialize)]
+struct PlaceWords {
+    from: String,
+    to: String,
+    text: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TestedPassages {
+    above: bool,
+    result: String,
+}
+
+fn passages_in_words(report: passages::Report, r: &passages::Request, p: &Positions) -> PassageOutcome {
+    let place = prism_reliability_project::place;
+    let places = report
+        .differences
+        .iter()
+        .map(|d| {
+            let (from, to) = p.shown(d.start, d.end);
+            PlaceWords { from: place(from), to: place(to), text: passages::words(&r.documents[d.document], d.start, d.end) }
+        })
+        .collect();
+    let tested = report.values.iter().map(|v| v.against.as_ref().map(|a| TestedPassages { above: a.above(r.settings.confidence), result: apa::tested(a) })).collect();
+    PassageOutcome { places, paragraph: passages::paragraph(&report, &r.settings), reference: passages::REFERENCE, tested, report }
+}
+
+#[tauri::command(async)]
+fn run_passages(positions: Positions, app: State<'_, App>) -> Result<PassageOutcome, String> {
+    let r = held(&app.open).as_ref().ok_or(NOTHING)?.passages(&positions)?;
+    Ok(passages_in_words(passages::analyze(&r)?, &r, &positions))
+}
+
 /// Writes beside the file and then puts it in place, so a failure never leaves half a file where a whole one was.
 fn write(path: &str, bytes: &[u8]) -> Result<(), String> {
     let beside = format!("{path}.part");
@@ -280,6 +355,31 @@ impl Keep {
     }
 }
 
+/// The open check of passages, to keep in the project.
+#[derive(Deserialize)]
+struct KeepPassages {
+    details: Details,
+    positions: Positions,
+}
+
+impl KeepPassages {
+    fn check(self, app: &App) -> Result<PassageCheck, String> {
+        let source = held(&app.open).clone().ok_or(NOTHING)?;
+        PassageCheck::new(self.details, source, self.positions)
+    }
+}
+
+#[derive(Serialize)]
+struct PassageView {
+    #[serde(flatten)]
+    details: Details,
+    file: String,
+    coders: Vec<String>,
+    documents: usize,
+    confidence: f64,
+    values: Vec<passages::Value>,
+}
+
 #[derive(Serialize)]
 struct RoundView {
     #[serde(flatten)]
@@ -294,12 +394,14 @@ struct RoundView {
 struct ProjectView {
     threshold: Option<f64>,
     rounds: Vec<RoundView>,
+    passages: Vec<PassageView>,
     log: Option<Log>,
 }
 
 fn view(p: &Project, coefficient: Option<Coefficient>) -> ProjectView {
     let rounds = p.rounds.iter().map(|r| RoundView { details: r.details.clone(), file: r.source.name().into(), coders: r.report.coders.clone(), units: r.report.units }).collect();
-    ProjectView { threshold: p.threshold, rounds, log: log::log(p, coefficient, on_screen) }
+    let passages = p.passages.iter().map(|c| PassageView { details: c.details.clone(), file: c.source.name().into(), coders: c.report.coders.clone(), documents: c.report.compared, confidence: c.positions.settings.confidence, values: c.report.values.clone() }).collect();
+    ProjectView { threshold: p.threshold, rounds, passages, log: log::log(p, coefficient, on_screen) }
 }
 
 #[tauri::command(async)]
@@ -319,6 +421,18 @@ fn keep_round(keep: Keep, replace: Option<usize>, app: State<'_, App>) -> Result
     Ok(replace.unwrap_or(p.rounds.len() - 1))
 }
 
+/// Adds the open check of passages to the project, or puts it in the place of the check `replace`. Gives its place.
+#[tauri::command(async)]
+fn keep_passages(keep: KeepPassages, replace: Option<usize>, app: State<'_, App>) -> Result<usize, String> {
+    let check = keep.check(&app)?;
+    let mut p = held(&app.project);
+    match replace {
+        Some(i) => *p.passages.get_mut(i).ok_or(GONE)? = check,
+        None => p.passages.push(check),
+    }
+    Ok(replace.unwrap_or(p.passages.len() - 1))
+}
+
 const GONE: &str = "That round is no longer in the project.";
 
 /// What can be changed about a project's rounds without their data.
@@ -330,6 +444,8 @@ enum Change {
     /// One place earlier.
     Earlier { round: usize },
     Threshold { value: Option<f64> },
+    PassageDetails { check: usize, details: Details },
+    RemovePassages { check: usize },
 }
 
 fn apply(p: &mut Project, change: Change) -> Result<(), String> {
@@ -337,7 +453,9 @@ fn apply(p: &mut Project, change: Change) -> Result<(), String> {
         Change::Details { round, details } => p.rounds.get_mut(round).ok_or(GONE)?.details = details,
         Change::Remove { round } if round < p.rounds.len() => drop(p.rounds.remove(round)),
         Change::Earlier { round } if (1..p.rounds.len()).contains(&round) => p.rounds.swap(round, round - 1),
-        Change::Remove { .. } | Change::Earlier { .. } => return Err(GONE.into()),
+        Change::PassageDetails { check, details } => p.passages.get_mut(check).ok_or(GONE)?.details = details,
+        Change::RemovePassages { check } if check < p.passages.len() => drop(p.passages.remove(check)),
+        Change::Remove { .. } | Change::Earlier { .. } | Change::RemovePassages { .. } => return Err(GONE.into()),
         Change::Threshold { value } => {
             if value.is_some_and(|v| !(-1.0..=1.0).contains(&v)) {
                 return Err("The threshold must be a number from -1 to 1.".into());
@@ -373,6 +491,22 @@ fn open_round(round: usize, app: State<'_, App>) -> Result<OpenedRound, String> 
     Ok(OpenedRound { file, mapping: r.mapping, outcome, decided: r.decided, lead: r.lead, described: r.described })
 }
 
+#[derive(Serialize)]
+struct OpenedPassages {
+    file: Opened,
+    positions: Positions,
+    outcome: PassageOutcome,
+}
+
+#[tauri::command(async)]
+fn open_passages(check: usize, app: State<'_, App>) -> Result<OpenedPassages, String> {
+    let c = held(&app.project).passages.get(check).ok_or(GONE)?.clone();
+    let outcome = passages_in_words(c.report.clone(), &c.request()?, &c.positions);
+    let file = describe(&c.source, "");
+    *held(&app.open) = Some(c.source);
+    Ok(OpenedPassages { file, positions: c.positions, outcome })
+}
+
 #[tauri::command(async)]
 fn open_project(path: String, app: State<'_, App>) -> Result<(), String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("The project could not be opened. ({e})"))?;
@@ -394,16 +528,25 @@ struct Wanted {
     rounds: Vec<usize>,
     /// The open results as well, when they are not kept as a round.
     open: Option<Keep>,
+    /// The checks of passages, by place, and the open one when it is not kept.
+    #[serde(default)]
+    passages: Vec<usize>,
+    #[serde(default)]
+    open_passages: Option<KeepPassages>,
 }
 
 fn reported(w: Wanted, format: Format, app: &App) -> Result<Vec<u8>, String> {
     let mut p = {
         let all = held(&app.project);
         let rounds = w.rounds.iter().map(|&i| all.rounds.get(i).cloned().ok_or(GONE)).collect::<Result<_, _>>()?;
-        Project { rounds, threshold: all.threshold, ..Project::default() }
+        let passages = w.passages.iter().map(|&i| all.passages.get(i).cloned().ok_or(GONE)).collect::<Result<_, _>>()?;
+        Project { rounds, passages, threshold: all.threshold, ..Project::default() }
     };
     if let Some(open) = w.open {
         p.rounds.push(open.round(app)?);
+    }
+    if let Some(open) = w.open_passages {
+        p.passages.push(open.check(app)?);
     }
     report::write(&p, &w.plan, format)
 }
@@ -459,7 +602,7 @@ fn main() {
             let _ = leave_word(app);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_file, started_with, received, found, run, follow, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
+        .invoke_handler(tauri::generate_handler![open_file, started_with, received, found, run, follow, passages_found, run_passages, keep_passages, open_passages, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
         .run(tauri::generate_context!())
         .expect("the window could not be opened");
 }
@@ -513,8 +656,33 @@ mod tests {
         assert!(matches!(describe(&p.rounds[0].source, ""), Opened::Table { ref path, .. } if path.is_empty()));
         drop(p);
         let plan = report::Plan { title: "T".into(), opening: String::new(), date: "2026-12-26".into(), parts: report::Parts { write_up: true, ..Default::default() }, window: 30, follow: None };
-        let html = String::from_utf8(reported(Wanted { plan, rounds: vec![1], open: Some(keep("Open data")) }, Format::Html, &app).unwrap()).unwrap();
+        let html = String::from_utf8(reported(Wanted { plan, rounds: vec![1], open: Some(keep("Open data")), passages: Vec::new(), open_passages: None }, Format::Html, &app).unwrap()).unwrap();
         assert!(html.contains("<h2>One</h2>") && html.contains("<h2>Open data</h2>") && !html.contains("<h2>Two</h2>"));
+    }
+
+    #[test]
+    fn passages_open_compare_and_report() {
+        let app = App::default();
+        let t = import::read("p.csv", b"coder,code,start,end,text\nAda,x,1,5,Hello\nBen,x,3,5,llo\nBen,y,8,9,ab\n", None).unwrap();
+        let source = Source::Table { name: "p.csv".into(), table: t };
+        let Opened::Table { places: true, mut positions, .. } = describe(&source, "") else { panic!() };
+        positions.end_included = true;
+        *held(&app.open) = Some(source);
+        let r = held(&app.open).as_ref().unwrap().passages(&positions).unwrap();
+        let o = passages_in_words(passages::analyze(&r).unwrap(), &r, &positions);
+        assert_eq!((o.places[0].from.as_str(), o.places[0].to.as_str(), o.places[0].text.as_deref()), ("1", "2", Some("He")));
+        assert!(o.paragraph.unwrap().starts_with("Two coders each marked passages in one document"));
+        let keep = |name: &str| KeepPassages { details: Details { name: name.into(), ..Details::default() }, positions: positions.clone() };
+        let check = keep("Kept").check(&app).unwrap();
+        held(&app.project).passages.push(check);
+        let plan = report::Plan { title: "T".into(), opening: String::new(), date: "2026-12-26".into(), parts: report::Parts { write_up: true, ..Default::default() }, window: 30, follow: None };
+        let html = String::from_utf8(reported(Wanted { plan, rounds: Vec::new(), open: None, passages: vec![0], open_passages: Some(keep("Open now")) }, Format::Html, &app).unwrap()).unwrap();
+        assert!(html.contains("<h2>Kept</h2>") && html.contains("<h2>Open now</h2>"));
+        let mut p = held(&app.project);
+        assert_eq!(view(&p, None).passages[0].documents, 1);
+        assert!(apply(&mut p, Change::RemovePassages { check: 1 }).is_err());
+        apply(&mut p, Change::RemovePassages { check: 0 }).unwrap();
+        assert!(p.passages.is_empty());
     }
 
     #[test]

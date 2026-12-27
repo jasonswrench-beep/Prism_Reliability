@@ -5,7 +5,9 @@
 //! over coded data (PrismStatistics, PrismQDA) use the same door.
 //!
 //! The correlations, distributions and random draws come from `prismqda-stats`, which PrismQDA and PrismStatistics also
-//! use, so one seed gives the same resamples in each. [`mod@drift`] follows a coefficient along a long project. [`plan`] works out how many units to double-code and draws them.
+//! use, so one seed gives the same resamples in each. [`mod@drift`] follows a coefficient along a long project.
+//! [`passages`] compares where coders start and stop a passage. [`plan`] works out how many units to double-code and draws
+//! them.
 
 pub mod alpha;
 pub mod apa;
@@ -16,6 +18,7 @@ pub mod gwet;
 pub mod icc;
 mod input;
 pub mod kappa;
+pub mod passages;
 pub mod plan;
 pub mod pi;
 mod report;

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { problemWith } from './Passages';
 import { assign, columnsFrom, rolesOf } from './roles';
-import type { Mapping, Pair, Report } from './types';
+import type { Mapping, Pair, Positions, Report } from './types';
 import { commonest, leading, num, percent, sharesFrom, sharesIn, signed, today, unknown, weakest } from './words';
 
 const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null } as Mapping;
@@ -65,4 +66,13 @@ test('several codes on a unit', () => {
 test('changes carry their sign and days sort as text', () => {
   assert.deepEqual([signed(0.2144), signed(-0.05), signed(0.0001), signed(0)], ['+0.214', '−0.050', '0.000', '0.000']);
   assert.match(today(), /^\d{4}-\d\d-\d\d$/);
+});
+
+test('passages need their columns, usable lengths and a usable minimum', () => {
+  const columns = { kind: 'chosen', document: null, coder: 0, code: 1, start: 2, end: 3, text: null, length: null } as const;
+  const p = { columns, lengths: {}, settings: {} } as unknown as Positions;
+  assert.equal(problemWith(p), null);
+  assert.match(problemWith({ ...p, columns: { ...columns, end: null } })!, /starts and ends/);
+  assert.match(problemWith({ ...p, lengths: { A: 9, B: NaN } })!, /length of B/);
+  assert.match(problemWith({ ...p, settings: { ...p.settings, minimum: NaN } })!, /minimum/);
 });

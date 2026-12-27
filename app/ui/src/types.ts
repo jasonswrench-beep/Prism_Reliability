@@ -48,6 +48,9 @@ export interface OpenedTable {
   preview: string[][];
   notes: string[];
   suggestion: Mapping;
+  positions: Positions;
+  /** Whether the file seems to say where passages start and end. */
+  places: boolean;
 }
 
 export interface OpenedRequest {
@@ -168,6 +171,7 @@ export interface Log {
 export interface ProjectView {
   threshold: number | null;
   rounds: (Details & { file: string; coders: string[]; units: number })[];
+  passages: (Details & { file: string; coders: string[]; documents: number; confidence: number; values: PassageValue[] })[];
   /** Null until there is a round. */
   log: Log | null;
 }
@@ -196,4 +200,64 @@ export interface Outcome {
   paragraphs: { coefficient: Coefficient; plain: Result; described: Result }[];
   /** For each coefficient that could be tested against the minimum. */
   tested: { coefficient: Coefficient; above: boolean; result: string }[];
+}
+
+export type Measure = 'overall' | 'marking' | 'coding';
+export type ColumnUse = 'document' | 'coder' | 'code' | 'start' | 'end' | 'text' | 'length';
+
+/** How to read where passages start and stop. */
+export interface Positions {
+  columns: { kind: 'prism_qda' } | ({ kind: 'chosen' } & Record<ColumnUse, number | null>);
+  end_included: boolean;
+  /** Full lengths typed for documents. Not a number while what was typed cannot be used. */
+  lengths: Record<string, number>;
+  all_coded: boolean;
+  leave_out: string[];
+  settings: Settings;
+}
+
+export interface PassagesFound {
+  coders: string[];
+  documents: Result<{ id: string; end: number; length: number | null }[]>;
+}
+
+export interface PassageValue {
+  measure: Measure;
+  value: number | null;
+  undefined_because: string | null;
+  bootstrap: Interval | null;
+  undefined_resamples: number;
+}
+
+export interface PassageOutcome {
+  report: {
+    coders: string[];
+    codes: string[];
+    documents: { id: string; length: number; length_given: boolean; coders: number[]; value: number | null }[];
+    compared: number;
+    passages: number;
+    overlaps: number;
+    joined: number;
+    same: number;
+    values: PassageValue[];
+    by_code: { code: number; passages: number[]; value: number | null; bootstrap: Interval | null }[];
+    pairs: { first: number; second: number; documents: number; values: (number | null)[] }[];
+    /** Codes are empty where a coder marked nothing, and null where the coder did not code the document. */
+    differences: { document: number; codes: (number[] | null)[] }[];
+  };
+  places: { from: string; to: string; text: string | null }[];
+  paragraph: Result;
+  reference: string;
+  tested: ({ above: boolean; result: string } | null)[];
+}
+
+export interface KeepPassages {
+  details: Details;
+  positions: Positions;
+}
+
+export interface OpenedPassages {
+  file: OpenedTable;
+  positions: Positions;
+  outcome: PassageOutcome;
 }

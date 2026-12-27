@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { Coefficient, Details, ProjectView } from './types';
-import { COEFFICIENTS, num, percent, plural, signed } from './words';
+import { COEFFICIENTS, MEASURES, num, percent, plural, signed } from './words';
 
 /** A question that waits for an answer. Escape takes the last button's way out. */
 export function Ask({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
@@ -121,6 +121,8 @@ export const Threshold = ({ value, onChange }: { value: number | null; onChange:
 
 export const Chart = ({ svg }: { svg: string }) => <div className="chart" dangerouslySetInnerHTML={{ __html: svg }} />;
 
+const level = (c: number) => `${Math.round(c * 1000) / 10}%`;
+
 interface Props {
   project: ProjectView;
   /** The project's file, its unsaved changes and where it was last saved. */
@@ -134,13 +136,17 @@ interface Props {
   onRemove: (round: number) => void;
   onEarlier: (round: number) => void;
   onSave: (elsewhere: boolean) => void;
+  onOpenPassages: (check: number) => void;
+  onPassageDetails: (check: number, d: Details) => void;
+  onRemovePassages: (check: number) => void;
 }
 
-export function Rounds({ project: p, name, unsaved, said, onFollow, onThreshold, onOpen, onDetails, onRemove, onEarlier, onSave }: Props) {
+export function Rounds({ onOpen, onDetails, onRemove, onEarlier, onFollow, ...rest }: Props) {
+  const { project: p, name, unsaved, said, onThreshold, onSave } = rest;
   const [editing, setEditing] = useState<number | null>(null);
   const [removing, setRemoving] = useState<number | null>(null);
   const log = p.log;
-  if (!log)
+  if (!log && p.passages.length === 0)
     return (
       <main className="rounds">
         <h2>Rounds of coding</h2>
@@ -148,8 +154,6 @@ export function Rounds({ project: p, name, unsaved, said, onFollow, onThreshold,
         <p>Open a round's data and calculate agreement, then choose Keep as a round. To go on with a project you saved, open its file.</p>
       </main>
     );
-  const levels = new Set(log.rows.map((r) => r.confidence));
-  const level = (c: number) => `${Math.round(c * 1000) / 10}%`;
   return (
     <main className="rounds">
       <h2>Rounds of coding</h2>
@@ -167,6 +171,43 @@ export function Rounds({ project: p, name, unsaved, said, onFollow, onThreshold,
         </span>
       </div>
       <p className="hint">The project file holds a copy of each round's data, including your participants' words. Store it as carefully as the data.</p>
+      {log && <Log {...{ log, p, onFollow, onThreshold, onOpen, onEarlier, setEditing, setRemoving }} />}
+      {!log && <Threshold value={p.threshold} onChange={onThreshold} />}
+      {p.passages.length > 0 && <Passages {...rest} />}
+      {editing !== null && (
+        <RoundDetails
+          title={`Details of ${p.rounds[editing].name}`}
+          start={p.rounds[editing]}
+          button="Save details"
+          onClose={() => setEditing(null)}
+          onSave={({ name, date, codebook, note }) => {
+            onDetails(editing, { name, date, codebook, note });
+            setEditing(null);
+          }}
+        />
+      )}
+      {removing !== null && (
+        <Remove
+          name={p.rounds[removing].name}
+          what="round"
+          onClose={() => setRemoving(null)}
+          onRemove={() => {
+            onRemove(removing);
+            setRemoving(null);
+          }}
+        />
+      )}
+    </main>
+  );
+}
+
+type LogProps = Pick<Props, 'onFollow' | 'onThreshold' | 'onOpen' | 'onEarlier'> & { log: NonNullable<ProjectView['log']>; p: ProjectView; setEditing: (i: number) => void; setRemoving: (i: number) => void };
+
+/** The rounds of coded units, with one coefficient followed over them. */
+function Log({ log, p, onFollow, onThreshold, onOpen, onEarlier, setEditing, setRemoving }: LogProps) {
+  const levels = new Set(log.rows.map((r) => r.confidence));
+  return (
+    <>
       <div className="row">
         <label className="field">
           Coefficient to follow
@@ -283,38 +324,113 @@ export function Rounds({ project: p, name, unsaved, said, onFollow, onThreshold,
           </table>
         </div>
       )}
+    </>
+  );
+}
+
+/** The checks of where passages start and stop. */
+function Passages({ project: p, onOpenPassages, onPassageDetails, onRemovePassages }: Omit<Props, 'onOpen' | 'onDetails' | 'onRemove' | 'onEarlier' | 'onFollow'>) {
+  const [editing, setEditing] = useState<number | null>(null);
+  const [removing, setRemoving] = useState<number | null>(null);
+  return (
+    <>
+      <div className="wide">
+        <table className="data">
+          <caption>Agreement on where passages start and stop</caption>
+          <thead>
+            <tr>
+              <th scope="col">Check</th>
+              <th scope="col">Codebook</th>
+              <th scope="col">Documents</th>
+              {p.passages[0].values.map((v) => (
+                <th scope="col" key={v.measure}>
+                  {MEASURES[v.measure].name}
+                </th>
+              ))}
+              <th scope="col">
+                <span className="sr">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {p.passages.map((c, i) => (
+              <tr key={i}>
+                <th scope="row">
+                  {c.name}
+                  <span className="hint">
+                    {[c.date, c.file, plural(c.coders.length, 'coder')].filter(Boolean).join(' · ')}
+                    {c.note && <br />}
+                    {c.note}
+                  </span>
+                </th>
+                <td>{c.codebook || '—'}</td>
+                <td>{c.documents.toLocaleString('en-US')}</td>
+                {c.values.map((v) => (
+                  <td key={v.measure}>
+                    {v.value === null ? '—' : num(v.value)}
+                    {v.bootstrap && (
+                      <span className="hint">
+                        {level(c.confidence)} interval: {num(v.bootstrap.low)} to {num(v.bootstrap.high)}
+                      </span>
+                    )}
+                    {p.threshold !== null && v.value !== null && v.value < p.threshold && <span className="flag">Below threshold</span>}
+                  </td>
+                ))}
+                <td className="acts">
+                  <button type="button" className="btn" aria-label={`Open ${c.name}`} onClick={() => onOpenPassages(i)}>
+                    Open
+                  </button>
+                  <button type="button" className="btn" aria-label={`Edit the details of ${c.name}`} onClick={() => setEditing(i)}>
+                    Edit
+                  </button>
+                  <button type="button" className="btn" aria-label={`Remove ${c.name}`} onClick={() => setRemoving(i)}>
+                    Remove
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {editing !== null && (
         <RoundDetails
-          title={`Details of ${p.rounds[editing].name}`}
-          start={p.rounds[editing]}
+          title={`Details of ${p.passages[editing].name}`}
+          start={p.passages[editing]}
           button="Save details"
           onClose={() => setEditing(null)}
           onSave={({ name, date, codebook, note }) => {
-            onDetails(editing, { name, date, codebook, note });
+            onPassageDetails(editing, { name, date, codebook, note });
             setEditing(null);
           }}
         />
       )}
       {removing !== null && (
-        <Ask title={`Remove ${p.rounds[removing].name}?`} onClose={() => setRemoving(null)}>
-          <p>Its data, settings and results will leave this project, and this cannot be undone. The file it came from stays as it is.</p>
-          <div className="choices">
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => {
-                onRemove(removing);
-                setRemoving(null);
-              }}
-            >
-              Remove the round
-            </button>
-            <button type="button" className="btn" onClick={() => setRemoving(null)}>
-              Keep it
-            </button>
-          </div>
-        </Ask>
+        <Remove
+          name={p.passages[removing].name}
+          what="check"
+          onClose={() => setRemoving(null)}
+          onRemove={() => {
+            onRemovePassages(removing);
+            setRemoving(null);
+          }}
+        />
       )}
-    </main>
+    </>
+  );
+}
+
+function Remove({ name, what, onRemove, onClose }: { name: string; what: string; onRemove: () => void; onClose: () => void }) {
+  return (
+    <Ask title={`Remove ${name}?`} onClose={onClose}>
+      <p>Its data, settings and results will leave this project, and this cannot be undone. The file it came from stays as it is.</p>
+      <div className="choices">
+        <button type="button" className="btn primary" onClick={onRemove}>
+          Remove the {what}
+        </button>
+        <button type="button" className="btn" onClick={onClose}>
+          Keep it
+        </button>
+      </div>
+    </Ask>
   );
 }

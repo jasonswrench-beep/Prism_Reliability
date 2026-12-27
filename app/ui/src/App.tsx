@@ -3,13 +3,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as chooseFile, save as chooseWhere } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import logo from './assets/Prism-Reliability.svg';
+import { Compare, PassageResults, PassageSetup } from './Passages';
 import { Plan } from './Plan';
 import { Report } from './Report';
 import { Results } from './Results';
 import { columnsFrom, rolesOf } from './roles';
 import { Ask, RoundDetails, Rounds } from './Rounds';
 import { Setup, type Choices } from './Setup';
-import type { Coefficient, Details, Found, Keep, Mapping, Opened, OpenedRound, Outcome, ProjectView, Resolution } from './types';
+import type { Coefficient, Details, Found, Keep, KeepPassages, Mapping, Opened, OpenedPassages, OpenedRound, Outcome, PassageOutcome, Positions, ProjectView, Resolution } from './types';
 import { leading, sharesIn, today } from './words';
 
 const DEFAULTS = { confidence: 0.95, replications: 10000, seed: 20261226, high_agreement: 0.8, low_coefficient: 0.6 };
@@ -53,6 +54,13 @@ const isProject = (path: string) => path.toLowerCase().endsWith(`.${PROJECT}`);
 const fileName = (path: string) => path.split(/[\\/]/).at(-1)!;
 const VIEWS = { agreement: 'Agreement', rounds: 'Rounds', report: 'Report', plan: 'Plan a check' };
 
+/** The open file's passages: how they are read, their results, and the check in the project they came from or were kept as. */
+interface PassageWork {
+  positions: Positions;
+  result: { outcome: PassageOutcome; from: string } | null;
+  kept: number | null;
+}
+
 export function App() {
   const [file, setFile] = useState<Opened | null>(null);
   const [choices, setChoices] = useState<Choices | null>(null);
@@ -69,7 +77,7 @@ export function App() {
   const [leaving, setLeaving] = useState<{ what: 'codes' | 'project'; then: () => void } | null>(null);
   const dirty = useRef({ codes: false, project: false });
 
-  const [project, setProject] = useState<ProjectView>({ threshold: null, rounds: [], log: null });
+  const [project, setProject] = useState<ProjectView>({ threshold: null, rounds: [], passages: [], log: null });
   const [projectPath, setProjectPath] = useState<string | null>(null);
   const [projectUnsaved, setProjectUnsaved] = useState(false);
   const [projectSaid, setProjectSaid] = useState('');
@@ -78,7 +86,10 @@ export function App() {
   const [changes, setChanges] = useState(0);
   /** The round the open data came from or was last kept as. */
   const [round, setRound] = useState<number | null>(null);
-  const [keeping, setKeeping] = useState(false);
+  const [keeping, setKeeping] = useState<'round' | 'passages' | null>(null);
+  const [passages, setPassages] = useState<PassageWork | null>(null);
+  /** Whether places of passages are compared, and not the codes of units. */
+  const [byPassage, setByPassage] = useState(false);
   dirty.current = { codes: unsaved, project: projectUnsaved };
   const settle = useCallback((what: 'codes' | 'project', then: () => void) => (dirty.current[what] ? setLeaving({ what, then }) : then()), []);
 
@@ -98,6 +109,9 @@ export function App() {
     setSaved('');
     setRound(null);
     setView('agreement');
+    setPassages(f.kind === 'table' ? { positions: f.positions, result: null, kept: null } : null);
+    // PrismQDA's coding can be of set units as well as of free passages. Another file with starts and ends is of passages.
+    setByPassage(f.kind === 'table' && f.places && f.suggestion.layout.kind !== 'prism_qda');
     setChoices(choicesFrom(f, f.kind === 'table' ? f.suggestion : asSent(f), 'krippendorff_alpha', true));
   }, []);
 
@@ -121,6 +135,7 @@ export function App() {
       setProjectUnsaved(false);
       setProjectSaid('');
       setRound(null);
+      setPassages((w) => w && { ...w, kept: null });
       setFollow(null);
       setChanges((n) => n + 1);
       setView('rounds');
@@ -184,12 +199,12 @@ export function App() {
         void choose();
       } else if (key === 's') {
         e.preventDefault();
-        if (project.rounds.length > 0) void saveProject();
+        if (project.rounds.length + project.passages.length > 0) void saveProject();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [choose, saveProject, project.rounds.length]);
+  }, [choose, saveProject, project.rounds.length, project.passages.length]);
 
   const mapping = file && choices ? mappingFrom(choices, file) : null;
   const key = JSON.stringify(mapping);
@@ -251,7 +266,7 @@ export function App() {
   const setThreshold = async (value: number | null) => {
     if (value === project.threshold) return;
     await changeProject({ kind: 'threshold', value });
-    if (project.rounds.length === 0) setProjectUnsaved(false);
+    if (project.rounds.length + project.passages.length === 0) setProjectUnsaved(false);
   };
   const openRound = async (i: number) => {
     setError(null);
@@ -266,7 +281,49 @@ export function App() {
       setUnsaved(false);
       setSaved('');
       setRound(i);
+      setPassages(o.file.kind === 'table' ? { positions: o.file.positions, result: null, kept: null } : null);
+      setByPassage(false);
       setView('agreement');
+      requestAnimationFrame(() => heading.current?.focus());
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+
+  const calculatePassages = async () => {
+    if (!passages) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { positions } = passages;
+      const outcome = await invoke<PassageOutcome>('run_passages', { positions });
+      setPassages((w) => w && { ...w, result: { outcome, from: JSON.stringify(positions) } });
+      requestAnimationFrame(() => heading.current?.focus());
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const keepPassages = async (details: Details, replace: number | null) => {
+    setError(null);
+    try {
+      const kept = await invoke<number>('keep_passages', { keep: { details, positions: JSON.parse(passages!.result!.from) }, replace });
+      setPassages((w) => w && { ...w, kept });
+      changed();
+      return true;
+    } catch (e) {
+      setError(String(e));
+      return false;
+    }
+  };
+  const openPassages = async (i: number) => {
+    setError(null);
+    try {
+      const o = await invoke<OpenedPassages>('open_passages', { check: i });
+      show(o.file);
+      setPassages({ positions: o.positions, result: { outcome: o.outcome, from: JSON.stringify(o.positions) }, kept: i });
+      setByPassage(true);
       requestAnimationFrame(() => heading.current?.focus());
     } catch (e) {
       setError(String(e));
@@ -328,6 +385,10 @@ export function App() {
   const from = outcome?.from;
   const shown = useMemo(() => (from ? (JSON.parse(from) as Mapping) : null), [from]);
   const openKeep = outcome && file && round === null ? asRound({ name: file.name.replace(/\.[^.]*$/, ''), date: '', codebook: '', note: '' }) : null;
+  const compared = passages?.result;
+  const readAs = compared?.from;
+  const openPassageKeep = useMemo<KeepPassages | null>(() => (readAs && file && passages?.kept === null ? { details: { name: `${file.name.replace(/\.[^.]*$/, '')}, passages`, date: '', codebook: '', note: '' }, positions: JSON.parse(readAs) } : null), [readAs, file, passages?.kept]);
+  const top = file?.kind === 'table' && (file.places || file.columns.length > 3) && <Compare passages={byPassage} onChange={setByPassage} />;
   /** Goes on with what waited, which may itself have something to settle. */
   const go = () => {
     dirty.current[leaving!.what] = false;
@@ -345,7 +406,7 @@ export function App() {
           {(Object.keys(VIEWS) as (keyof typeof VIEWS)[]).map((v) => (
             <button key={v} type="button" aria-current={view === v ? 'page' : undefined} onClick={() => setView(v)}>
               {VIEWS[v]}
-              {v === 'rounds' && project.rounds.length > 0 && ` (${project.rounds.length})`}
+              {v === 'rounds' && project.rounds.length + project.passages.length > 0 && ` (${project.rounds.length + project.passages.length})`}
             </button>
           ))}
         </nav>
@@ -374,9 +435,12 @@ export function App() {
           onRemove={(i) => changeProject({ kind: 'remove', round: i }, () => setRound((r) => (r === null || r === i ? null : r > i ? r - 1 : r)))}
           onEarlier={(i) => changeProject({ kind: 'earlier', round: i }, () => setRound((r) => (r === i ? i - 1 : r === i - 1 ? i : r)))}
           onSave={saveProject}
+          onOpenPassages={(i) => settle('codes', () => void openPassages(i))}
+          onPassageDetails={(i, details) => changeProject({ kind: 'passage_details', check: i, details })}
+          onRemovePassages={(i) => changeProject({ kind: 'remove_passages', check: i }, () => setPassages((w) => w && { ...w, kept: w.kept === null || w.kept === i ? null : w.kept > i ? w.kept - 1 : w.kept }))}
         />
       </div>
-      {view === 'report' && <Report project={project} open={openKeep} follow={follow} changes={changes} />}
+      {view === 'report' && <Report project={project} open={openKeep} openPassages={openPassageKeep} follow={follow} changes={changes} />}
       {!file || !choices ? (
         <main className="welcome" hidden={view !== 'agreement'}>
           <h2>Measure agreement between raters</h2>
@@ -384,11 +448,50 @@ export function App() {
           <button type="button" className="btn primary" onClick={choose}>
             Open data…
           </button>
-          <p className="hint">You can also open a project you saved. Two layouts work for data: one row per unit with a column for each coder, or one row for each unit and coder. Your data stays on this computer.</p>
+          <p className="hint">You can also open a project you saved. Two layouts work for data: one row per unit with a column for each coder, or one row for each unit and coder. A file with one row for each passage, with its start and end, works too. Your data stays on this computer.</p>
         </main>
+      ) : byPassage && passages && file.kind === 'table' ? (
+        <div className="work" hidden={view !== 'agreement'}>
+          <PassageSetup
+            file={file}
+            positions={passages.positions}
+            top={top}
+            busy={busy}
+            onChange={(positions) => setPassages((w) => w && { ...w, positions })}
+            onSheet={(s) => settle('codes', () => void load(file.path, s))}
+            onCalculate={calculatePassages}
+          />
+          <main className="results" aria-busy={busy}>
+            {compared ? (
+              <PassageResults
+                key={compared.from}
+                outcome={compared.outcome}
+                positions={JSON.parse(compared.from)}
+                stale={compared.from !== JSON.stringify(passages.positions)}
+                threshold={project.threshold}
+                heading={heading}
+                actions={
+                  <div className="choices">
+                    {passages.kept !== null && project.passages[passages.kept] && (
+                      <button type="button" className="btn" onClick={() => void keepPassages(detailsOf(project.passages[passages.kept!]), passages.kept)}>
+                        Update {project.passages[passages.kept].name}
+                      </button>
+                    )}
+                    <button type="button" className="btn" onClick={() => setKeeping('passages')}>
+                      {passages.kept === null ? 'Keep in the project…' : 'Keep as a new check…'}
+                    </button>
+                  </div>
+                }
+              />
+            ) : (
+              <p className="empty">{busy ? 'Calculating…' : 'Check the setup, then choose Calculate agreement.'}</p>
+            )}
+          </main>
+        </div>
       ) : (
         <div className="work" hidden={view !== 'agreement'}>
           <Setup
+            top={top}
             file={file}
             choices={choices}
             problem={typeof mapping === 'string' ? mapping : null}
@@ -412,7 +515,7 @@ export function App() {
                         Update {project.rounds[round].name}
                       </button>
                     )}
-                    <button type="button" className="btn" onClick={() => setKeeping(true)}>
+                    <button type="button" className="btn" onClick={() => setKeeping('round')}>
                       {round === null ? 'Keep as a round…' : 'Keep as a new round…'}
                     </button>
                   </div>
@@ -438,15 +541,28 @@ export function App() {
           </main>
         </div>
       )}
-      {keeping && outcome && (
+      {keeping === 'passages' && compared && (
+        <RoundDetails
+          title="Keep this check of passages"
+          start={{ name: `Passages ${project.passages.length + 1}`, date: today(), codebook: project.rounds.at(-1)?.codebook ?? project.passages.at(-1)?.codebook ?? '', note: '' }}
+          button="Keep the check"
+          onClose={() => setKeeping(null)}
+          onSave={async (d) => {
+            const kept = await keepPassages(d, null);
+            setKeeping(null);
+            if (kept) setView('rounds');
+          }}
+        />
+      )}
+      {keeping === 'round' && outcome && (
         <RoundDetails
           title="Keep these results as a round"
           start={{ name: `Round ${project.rounds.length + 1}`, date: today(), codebook: project.rounds.at(-1)?.codebook ?? '', note: '' }}
           button="Keep the round"
-          onClose={() => setKeeping(false)}
+          onClose={() => setKeeping(null)}
           onSave={async (d) => {
             const kept = await keepRound(d, null);
-            setKeeping(false);
+            setKeeping(null);
             if (kept) setView('rounds');
           }}
         />

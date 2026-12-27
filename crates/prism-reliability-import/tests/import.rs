@@ -233,3 +233,42 @@ fn a_column_named_text_is_never_taken_for_a_coder() {
     let m = suggest(&t);
     assert_eq!((m.text, m.layout), (Some(1), Layout::Matrix { coders: vec![2, 3] }));
 }
+
+#[test]
+fn passages_are_read_with_their_places() {
+    use prism_reliability_core::passages::analyze as compare;
+    use prism_reliability_import::{documents, passage_coders, passage_request, suggest_positions, Columns};
+    let t = csv("Transcript,Coder,Code,Start,End,Text,Document length\nA,Ann,Cost,0,4,Fees,20\nA,Ben,Cost,0,4,Fees,20\nA,Ann,Help,10,15,staff,20\nB,Ann,Cost,2,8,,\nB,Ben,,,,,\nC,Ann,Cost,1,3,,\n");
+    let mut p = suggest_positions(&t).unwrap();
+    assert_eq!(p.columns, Columns::Chosen { document: Some(0), coder: Some(1), code: Some(2), start: Some(3), end: Some(4), text: Some(5), length: Some(6) });
+    assert_eq!(passage_coders(&t, &p), ["Ann", "Ben"]);
+    assert_eq!(documents(&t, &p).unwrap(), [("A".into(), 15.0, Some(20.0)), ("B".into(), 8.0, None), ("C".into(), 3.0, None)]);
+    // Ben marked nothing in B and says so. Nothing says whether Ben read C.
+    assert_eq!(compare(&passage_request(&t, &p).unwrap()).unwrap().compared, 2);
+    p.all_coded = true;
+    p.lengths.insert("B".into(), 30.0);
+    p.end_included = true;
+    let r = passage_request(&t, &p).unwrap();
+    assert_eq!((compare(&r).unwrap().compared, r.documents[1].length, r.documents[0].passages[0].end), (3, Some(30.0), 5.0));
+    let wrong = |s: &str| {
+        let t = csv(s);
+        passage_request(&t, &suggest_positions(&t).unwrap()).unwrap_err()
+    };
+    assert!(wrong("coder,code,start,end\nAnn,x,1,two\n").contains("Data row 1 has no number for the end: \"two\""));
+    assert!(wrong("coder,code,start,end\nAnn,,1,2\n").contains("Data row 1 has no code"));
+    assert!(suggest_positions(&csv("unit,Ann,Ben\n1,a,b\n")).is_none());
+}
+
+#[test]
+fn prismqda_passages_keep_their_places() {
+    use prism_reliability_core::passages::{analyze as compare, words};
+    use prism_reliability_import::{passage_request, suggest_positions};
+    let t = csv(&format!(
+        "{HEAD}Doc,One,,,Cost,Ada,human,coder,human,The fees are high,0,17,,,\nDoc,One,,,Cost,Ben,human,coder,human,fees are high,4,17,,,\nDoc,Two,,,Cost,Ada,human,coder,human,Late,3,7,,,\nDoc,One,,,Cost,Ada,human,final,human,The fees are high,0,17,,,\nDoc,One,,,Cost,M,model,coder,ai,The,0,3,,,\n"
+    ));
+    let r = passage_request(&t, &suggest_positions(&t).unwrap()).unwrap();
+    assert_eq!((r.coders.len(), r.documents[0].id.as_str(), r.documents[1].id.as_str()), (2, "One/Doc", "Two/Doc"));
+    let x = compare(&r).unwrap();
+    let d = &x.differences[0];
+    assert_eq!((x.differences.len(), d.start, d.end, words(&r.documents[0], d.start, d.end).as_deref()), (1, 0.0, 4.0, Some("The ")));
+}

@@ -1,0 +1,47 @@
+Document,Coder,Code,Start,End,Text,Document length
+Interview 1,Ada,Access,30,74,The ramp at the north door was locked again.,203
+Interview 1,Ada,Cost,135,168,The fees went up twice this year.,203
+Interview 1,Ada,Support,169,203,The writing center saved my essay.,203
+Interview 1,Ben,Access,135,168,The fees went up twice this year.,203
+Interview 1,Ben,Access,169,203,The writing center saved my essay.,203
+Interview 2,Ada,Support,58,101,My tutor answered every email the same day.,208
+Interview 2,Ada,Access,102,146,I could not reach the lab from the car park.,208
+Interview 2,Ada,Cost,179,208,The kit was not in the price.,208
+Interview 2,Ben,Cost,61,101,tutor answered every email the same day.,208
+Interview 2,Ben,Access,102,146,I could not reach the lab from the car park.,208
+Interview 3,Ada,Access,58,102,I could not reach the lab from the car park.,203
+Interview 3,Ada,Support,103,141,The library staff stayed late to help.,203
+Interview 3,Ada,Cost,142,171,The kit was not in the price.,203
+Interview 3,Ben,Access,58,102,I could not reach the lab from the car park.,203
+Interview 3,Ben,Support,103,135,The library staff stayed late to,203
+Interview 3,Ben,Cost,146,171,kit was not in the price.,203
+Interview 4,Ada,Cost,32,61,The kit was not in the price.,197
+Interview 4,Ada,Support,94,137,My tutor answered every email the same day.,197
+Interview 4,Ada,Access,168,197,The lift was out for a month.,197
+Interview 4,Ben,Cost,36,61,kit was not in the price.,197
+Interview 4,Ben,Support,94,137,My tutor answered every email the same day.,197
+Interview 4,Ben,Support,168,197,The lift was out for a month.,197
+Interview 5,Ada,Access,0,44,The ramp at the north door was locked again.,205
+Interview 5,Ada,Cost,45,78,The fees went up twice this year.,205
+Interview 5,Ada,Support,162,205,My tutor answered every email the same day.,205
+Interview 5,Ben,Access,0,44,The ramp at the north door was locked again.,205
+Interview 5,Ben,Cost,45,78,The fees went up twice this year.,205
+Interview 5,Ben,Support,162,205,My tutor answered every email the same day.,205
+Interview 6,Ada,Cost,56,89,The fees went up twice this year.,191
+Interview 6,Ada,Access,90,119,The lift was out for a month.,191
+Interview 6,Ada,Support,120,163,My tutor answered every email the same day.,191
+Interview 6,Ben,Cost,56,89,The fees went up twice this year.,191
+Interview 6,Ben,Access,94,119,lift was out for a month.,191
+Interview 6,Ben,Cost,120,163,My tutor answered every email the same day.,191
+Interview 7,Ada,Cost,28,61,Parking costs more than my lunch.,175
+Interview 7,Ada,Access,62,91,The lift was out for a month.,175
+Interview 7,Ada,Support,92,126,Nobody told me who my adviser was.,175
+Interview 7,Ben,Cost,36,61,costs more than my lunch.,175
+Interview 7,Ben,Access,66,91,lift was out for a month.,175
+Interview 7,Ben,Support,92,126,Nobody told me who my adviser was.,175
+Interview 8,Ada,Cost,28,61,Parking costs more than my lunch.,202
+Interview 8,Ada,Access,90,130,The captions were missing in week three.,202
+Interview 8,Ada,Support,159,202,My tutor answered every email the same day.,202
+Interview 8,Ben,Cost,28,61,Parking costs more than my lunch.,202
+Interview 8,Ben,Access,90,130,The captions were missing in week three.,202
+Interview 8,Ben,Support,159,202,My tutor answered every email the same day.,202

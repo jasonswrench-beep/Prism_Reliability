@@ -22,6 +22,8 @@ not been released.
 | Pearson's correlation (shown as association, not agreement) | Interval, ratio | Two |
 | Spearman's correlation (the same) | Ordinal, interval, ratio | Two |
 
+| Krippendorff's alphas for unitizing: overall, marked or not, and codes where both marked | Passages that coders cut themselves | Two or more |
+
 Every coefficient has a bootstrap confidence interval. Some have a second interval from a formula: asymptotic for the
 two-coder kappas, F-based for the intraclass correlations, and from Fisher's z for Pearson's correlation.
 
@@ -31,6 +33,22 @@ share of bootstrap resamples below the minimum (Hayes and Krippendorff, 2007). A
 
 The results also hold the reliability of each category against the rest, each pair of coders' confusion matrix, and the
 units where coders disagree. When high percent agreement sits beside a low coefficient, a warning gives the likely cause.
+
+### Where passages start and stop
+
+When coders choose their own passages in whole documents, they can differ on where a passage starts and stops as well as on
+its code. The alphas for unitizing (Krippendorff, Mathet, Bouvry and Widlöcher, 2016) compare coders along the full length
+of each document, so nothing has to be matched up first. Three versions answer three questions: whether coders marked the
+same stretches and gave them the same codes (uα), whether they marked the same stretches (|uα), and whether they gave the
+same codes where two of them marked something (cuα). Each code is also compared by itself, against everything else.
+
+- **Overlaps.** When a coder gives the same words two codes, uα and cuα have no single code to compare. |uα and the results
+  for each code still stand. Overlapping passages by one coder with the same code are joined.
+- **Length.** Words nobody marked count as agreement, so give each document's full length if you can. Without it, a
+  document is taken to end where its last passage does, and the results say so.
+- **Interval.** It comes from resampling whole documents, and needs at least five.
+- **Who coded what.** A coder with no passage in a document is left out for that document, unless you say that every coder
+  went through every document.
 
 ## The app
 
@@ -42,6 +60,10 @@ and an APA-style paragraph.
 It also opens the coded segments PrismQDA exports as CSV or Excel. Each passage is a unit. Passages that start and end
 together are the same unit, or, if you choose, those that overlap. Coding by an AI model starts out left out when at least
 two people coded. Coded areas of pictures and stretches of recordings are left out, and the app says how many.
+
+For a file with one row for each passage, choose **Where passages start and stop**. It needs columns for the coder, the
+code, the start and the end. It can also have columns for the document, the words and the document's length. A row with a
+coder and a document but nothing else says that the coder marked nothing there. A PrismQDA export offers the same choice.
 
 Where a unit can carry several codes, compare them as a set, or one code at a time as applied or not applied. In a
 spreadsheet, put the codes in one cell with a semicolon between them, or give each its own row.
@@ -65,7 +87,7 @@ chosen rounds without any unit's text.
 **Plan a check** works out how many units two coders should both code for an interval of a chosen width, and draws that
 many at random from a list.
 
-Two files in `examples` are there to try. `student-comments.csv` is invented data, and `prismqda-coded-segments.csv` is
+Three files in `examples` are there to try. `student-comments.csv` and `marked-passages.csv` are invented data, and `prismqda-coded-segments.csv` is
 an export from PrismQDA with several codes on some units.
 
 To build it, with Rust and Node installed:
@@ -112,6 +134,10 @@ A rating can be a list, such as `["praise", "blame"]`, when a unit can carry sev
 `cargo test --release` compares the core with values from R's irr, irrCAC, psych and vcd packages, saved in
 `crates/prism-reliability-core/tests/reference`. The script there makes them again. Comparison is by output only; no code
 from those packages is used here.
+
+No R package was found for the alphas for unitizing. `make_passages.R` there works them out from their definitions, one
+position at a time, and shares nothing with the program. The core also gives the published values of Krippendorff's worked
+example.
 
 irr 0.85 gives a slightly different Krippendorff's alpha when three or more coders rate every unit. The script explains
 why, and how the comparison allows for it. irr's limits for ICC(2,k) also differ from the Shrout and Fleiss definition,

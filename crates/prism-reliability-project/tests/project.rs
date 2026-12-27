@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 use std::io::Read;
 
+use prism_reliability_core::passages::Measure;
 use prism_reliability_core::{Coefficient, Measurement, Settings};
-use prism_reliability_import::{read, suggest, Layout, Mapping, Resolution};
+use prism_reliability_import::{read, suggest, suggest_positions, Layout, Mapping, Resolution};
 use prism_reliability_project::report::{self, Format, Parts, Plan};
-use prism_reliability_project::{drift, in_print, log, on_screen, Details, Project, Round, Source};
+use prism_reliability_project::{drift, in_print, log, on_screen, Details, PassageCheck, Project, Round, Source};
 
 fn round(name: &str, codebook: &str, rows: &[(&str, &str, &str)]) -> Round {
     let mut csv = String::from("unit,text,Ada,Ben\n");
@@ -44,8 +45,8 @@ fn damaged_and_foreign_files_are_refused() {
     assert!(Project::read(b"{\"format\":1}").unwrap_err().contains("not a Prism Reliability project"));
     assert!(Project::read(b"PK").is_err());
     let mut p = project();
-    p.format = 2;
-    assert!(Project::read(&p.write().unwrap()).unwrap_err().contains("format 2"));
+    p.format = 3;
+    assert!(Project::read(&serde_json::to_vec(&p).unwrap()).unwrap_err().contains("format 3"));
     let damage = |f: fn(&mut Round)| {
         let mut p = project();
         f(&mut p.rounds[1]);
@@ -153,5 +154,52 @@ fn the_window_uses_the_same_names() {
     ];
     for c in every {
         assert!(words.contains(&format!("name: \"{}\"", c.name())) || words.contains(&format!("name: '{}'", c.name())), "{}", c.name());
+    }
+}
+
+fn passage_check(documents: usize) -> PassageCheck {
+    let mut csv = String::from("document,coder,code,start,end,text\n");
+    for d in 0..documents {
+        csv += &format!("D{d},Ada,praise,0,10,Good staff\nD{d},Ben,praise,{},10,{}\nD{d},Ada,blame,20,26,Queues\nD{d},Ben,{},20,26,Queues\n", d % 3, &"Good staff"[d % 3..], if d % 4 == 0 { "praise" } else { "blame" });
+    }
+    let table = read("p.csv", csv.as_bytes(), None).unwrap();
+    let mut p = suggest_positions(&table).unwrap();
+    p.settings = Settings { replications: 200, minimum: Some(0.5), ..Settings::default() };
+    PassageCheck::new(Details { name: "Passages".into(), ..Details::default() }, Source::Table { name: "p.csv".into(), table }, p).unwrap()
+}
+
+#[test]
+fn a_check_of_passages_is_kept_and_reported() {
+    let before = project();
+    assert!(String::from_utf8(before.write().unwrap()).unwrap().contains("\"format\":1,"), "without one, version 0.1.0 can still read the project");
+    let p = Project { passages: vec![passage_check(8)], ..before };
+    let bytes = p.write().unwrap();
+    let back = Project::read(&bytes).unwrap();
+    assert_eq!((back.format, &back.passages, &back.rounds), (2, &p.passages, &p.rounds));
+    let html = String::from_utf8(report::write(&back, &plan(), Format::Html).unwrap()).unwrap();
+    for part in ["<h2>Passages</h2>", "Agreement on Passages in Passages", "Stretches Where Coders Differed", "Widlöcher, A. (2016)", "Two coders each marked passages in eight documents", "resamples of documents", "Not marked"] {
+        assert!(html.contains(part), "{part}");
+    }
+    for f in [Format::Docx, Format::Pdf] {
+        assert!(report::write(&back, &plan(), f).unwrap().len() > 1000);
+    }
+    for f in [Format::Csv, Format::Json] {
+        let s = String::from_utf8(report::write(&back, &plan(), f).unwrap()).unwrap();
+        assert!(s.contains("Passages") && !s.contains("Good") && !s.contains("Queues"), "the passages' words stay out");
+    }
+    // A report can be on passages alone, and one document has no interval.
+    let alone = Project { passages: vec![passage_check(1)], ..Project::default() };
+    let html = String::from_utf8(report::write(&alone, &plan(), Format::Html).unwrap()).unwrap();
+    assert!(html.contains("No confidence interval is given, because one document is too few to resample."));
+    let mut broken = p;
+    broken.passages[0].report.differences[0].document = 99;
+    assert!(Project::read(&broken.write().unwrap()).unwrap_err().contains("\"Passages\" in this project is damaged"));
+}
+
+#[test]
+fn the_window_uses_the_same_names_for_passages() {
+    let words = include_str!("../../../app/ui/src/words.ts");
+    for m in Measure::ALL {
+        assert!(words.contains(&format!("name: '{}'", m.name())) && words.contains(&format!("symbol: '{}'", m.symbol())), "{}", m.name());
     }
 }

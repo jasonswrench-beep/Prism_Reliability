@@ -40,8 +40,15 @@ pub fn tested(a: &Against) -> String {
     }
 }
 
+/// How a value stands to the minimum, as a sentence and a space.
+pub(crate) fn against(a: &Against, confidence: f64) -> String {
+    let how = if a.above(confidence) { "was above" } else { "was not shown to be above" };
+    let result = if a.test == Test::Bootstrap { format!("with {} it", tested(a)) } else { tested(a).replace(", p", ", one-sided p") };
+    format!("The value {how} the minimum of {} set for the study, {result}. ", minimum(a.minimum))
+}
+
 /// Whole numbers below ten in words, others in figures with thousands separators.
-fn count(n: usize) -> String {
+pub(crate) fn count(n: usize) -> String {
     const WORDS: [&str; 10] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
     if let Some(w) = WORDS.get(n) {
         return (*w).into();
@@ -57,7 +64,7 @@ fn count(n: usize) -> String {
     out
 }
 
-fn capital(s: &str) -> String {
+pub(crate) fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
@@ -140,9 +147,7 @@ pub fn paragraph(r: &Report, settings: &Settings, main: Coefficient, convention:
     }
     p += ". ";
     if let Some(a) = &v.against {
-        let how = if a.above(settings.confidence) { "was above" } else { "was not shown to be above" };
-        let result = if a.test == Test::Bootstrap { format!("with {} it", tested(a)) } else { tested(a).replace(", p", ", one-sided p") };
-        p += &format!("The value {how} the minimum of {} set for the study, {result}. ", minimum(a.minimum));
+        p += &against(a, settings.confidence);
     }
     // Measured numbers seldom match exactly, so the share that do says nothing.
     let categorical = matches!(r.measurement, Measurement::Nominal | Measurement::Ordinal);

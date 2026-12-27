@@ -3,7 +3,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { save as chooseWhere } from '@tauri-apps/plugin-dialog';
 import { useEffect, useId, useState } from 'react';
-import type { Coefficient, Keep, ProjectView } from './types';
+import type { Coefficient, Keep, KeepPassages, ProjectView } from './types';
 import { today } from './words';
 
 const PARTS = [
@@ -14,7 +14,7 @@ const PARTS = [
   { key: 'pairs', name: 'Each pair of coders', hint: 'For rounds with three or more coders.' },
   { key: 'confusion', name: 'Confusion matrix', hint: '' },
   { key: 'drift', name: 'Coder drift', hint: 'For units listed in the order they were coded.' },
-  { key: 'disagreements', name: 'Units where coders differed', hint: "Includes your participants' words. Check that you may share them." },
+  { key: 'disagreements', name: 'Units and passages where coders differed', hint: "Includes your participants' words. Check that you may share them." },
 ] as const;
 
 const FORMATS = [
@@ -29,17 +29,21 @@ interface Props {
   project: ProjectView;
   /** The open results, when they are not a round of the project. */
   open: Keep | null;
+  /** The open check of passages, when the project does not hold it. */
+  openPassages: KeepPassages | null;
   follow: Coefficient | null;
   /** Counts the changes to the project, so the preview follows them. */
   changes: number;
 }
 
-export function Report({ project, open, follow, changes }: Props) {
+export function Report({ project, open, openPassages, follow, changes }: Props) {
   const id = useId();
   const [title, setTitle] = useState('Reliability report');
   const [opening, setOpening] = useState('');
   const [left, setLeft] = useState<number[]>([]);
   const [withOpen, setWithOpen] = useState<boolean | null>(null);
+  const [leftPassages, setLeftPassages] = useState<number[]>([]);
+  const [withPassages, setWithPassages] = useState<boolean | null>(null);
   const [parts, setParts] = useState<Record<(typeof PARTS)[number]['key'], boolean>>({ log: true, write_up: true, coefficients: true, categories: true, pairs: false, confusion: false, drift: false, disagreements: false });
   const [size, setSize] = useState('30');
   const [format, setFormat] = useState<(typeof FORMATS)[number]['format']>('docx');
@@ -48,10 +52,13 @@ export function Report({ project, open, follow, changes }: Props) {
 
   const rounds = project.rounds.map((_, i) => i).filter((i) => !left.includes(i));
   // Open results go in by themselves only when there are no rounds to report on.
-  const include = open !== null && (withOpen ?? project.rounds.length === 0);
-  const wanted = { plan: { title, opening, date: today(), parts, window: Number(size) || 0, follow }, rounds, open: include ? open : null };
+  const empty = project.rounds.length + project.passages.length === 0;
+  const include = open !== null && (withOpen ?? empty);
+  const passages = project.passages.map((_, i) => i).filter((i) => !leftPassages.includes(i));
+  const includePassages = openPassages !== null && (withPassages ?? empty);
+  const wanted = { plan: { title, opening, date: today(), parts, window: Number(size) || 0, follow }, rounds, open: include ? open : null, passages, open_passages: includePassages ? openPassages : null };
   const key = JSON.stringify([wanted, changes]);
-  const nothing = rounds.length === 0 && !include;
+  const nothing = rounds.length + passages.length === 0 && !include && !includePassages;
 
   useEffect(() => {
     if (nothing) return setPage(null);
@@ -70,7 +77,7 @@ export function Report({ project, open, follow, changes }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, nothing]);
 
-  if (project.rounds.length === 0 && !open)
+  if (empty && !open && !openPassages)
     return (
       <main className="rounds">
         <h2>Report</h2>
@@ -124,6 +131,18 @@ export function Report({ project, open, follow, changes }: Props) {
               <label className="check">
                 <input type="checkbox" checked={include} onChange={(e) => setWithOpen(e.target.checked)} />
                 {open.details.name} (open now, not kept as a round)
+              </label>
+            )}
+            {project.passages.map((c, i) => (
+              <label className="check" key={`p${i}`}>
+                <input type="checkbox" checked={!leftPassages.includes(i)} onChange={(e) => setLeftPassages(e.target.checked ? leftPassages.filter((x) => x !== i) : [...leftPassages, i])} />
+                {c.name} (passages)
+              </label>
+            ))}
+            {openPassages && (
+              <label className="check">
+                <input type="checkbox" checked={includePassages} onChange={(e) => setWithPassages(e.target.checked)} />
+                {openPassages.details.name} (open now, not kept)
               </label>
             )}
           </fieldset>

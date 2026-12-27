@@ -1,6 +1,6 @@
 // The words and number formats the screens share.
 
-import type { Coefficient, Interval, Measurement, Pair, Report, Value } from './types';
+import type { Coefficient, Interval, Measure, Measurement, Pair, Report, Value } from './types';
 
 export const LEVELS: Record<Measurement, { name: string; hint: string }> = {
   nominal: { name: 'Nominal', hint: 'Categories with no order, such as themes or topics.' },
@@ -89,6 +89,24 @@ export const COEFFICIENTS: Record<Coefficient, { name: string; about: string }> 
   icc3k: {
     name: 'ICC(3,k): two-way mixed, consistency, average of raters',
     about: 'As ICC(3,1), for the average of all the raters. Use it only when that average is what you analyze.',
+  },
+};
+
+export const MEASURES: Record<Measure, { name: string; symbol: string; about: string }> = {
+  overall: {
+    name: 'Alpha for passages and their codes',
+    symbol: 'uα',
+    about: 'Whether coders marked the same stretches and gave them the same codes, over the whole length of each document.',
+  },
+  marking: {
+    name: 'Alpha for what was marked',
+    symbol: '|uα',
+    about: 'Whether coders marked the same stretches, whatever codes they gave them.',
+  },
+  coding: {
+    name: 'Alpha for the codes where both marked',
+    symbol: 'cuα',
+    about: 'Whether coders gave the same codes, looking only at stretches that two of them marked.',
   },
 };
 

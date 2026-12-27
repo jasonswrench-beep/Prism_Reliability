@@ -9,15 +9,15 @@ use crate::Table;
 
 const COLUMNS: [&str; 9] = ["Source", "Unit ID", "Code", "Coder", "Coder type", "Layer", "Text", "Start", "End"];
 
-struct Passage<'a> {
+pub(crate) struct Passage<'a> {
     folder: &'a str,
     source: &'a str,
     unit: &'a str,
-    code: &'a str,
-    coder: &'a str,
-    text: &'a str,
-    start: u64,
-    end: u64,
+    pub code: &'a str,
+    pub coder: &'a str,
+    pub text: &'a str,
+    pub start: u64,
+    pub end: u64,
 }
 
 fn at(t: &Table, name: &str) -> Option<usize> {
@@ -30,7 +30,7 @@ pub fn is_export(t: &Table) -> bool {
 }
 
 /// The coders' own codings of words, with how many areas and stretches, and how many agreed codes, were left out.
-fn passages(t: &Table) -> (Vec<Passage<'_>>, usize, usize) {
+pub(crate) fn passages(t: &Table) -> (Vec<Passage<'_>>, usize, usize) {
     let [source, unit, code, coder, _, layer, text, start, end] = COLUMNS.map(|c| at(t, c).unwrap_or_default());
     let folder = at(t, "Folder");
     let (mut found, mut areas, mut agreed) = (Vec::new(), 0, 0);
@@ -138,6 +138,15 @@ pub fn notes(t: &Table) -> Vec<String> {
     notes
 }
 
+/// The name of each passage's document, with its folder where two share a name.
+pub(crate) fn sources(all: &[Passage]) -> Vec<String> {
+    let mut folders: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for p in all {
+        folders.entry(p.source).or_default().insert(p.folder);
+    }
+    all.iter().map(|p| if folders[p.source].len() > 1 && !p.folder.is_empty() { format!("{}/{}", p.folder, p.source) } else { p.source.into() }).collect()
+}
+
 /// One row per unit, coder and code, with the columns Unit, Text, Coder and Code.
 pub fn units(t: &Table, overlapping: bool) -> Result<Table, String> {
     if !is_export(t) {
@@ -150,16 +159,13 @@ pub fn units(t: &Table, overlapping: bool) -> Result<Table, String> {
     let unit = group(&all, overlapping);
     let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     unit.iter().enumerate().for_each(|(i, u)| members.entry(*u).or_default().push(i));
-    let mut folders: HashMap<&str, HashSet<&str>> = HashMap::new();
-    for p in &all {
-        folders.entry(p.source).or_default().insert(p.folder);
-    }
+    let sources = sources(&all);
     let mut order: Vec<&Vec<usize>> = members.values().collect();
     order.sort_by_key(|m| m[0]);
     let mut rows = Vec::new();
     for m in order {
         let p = &all[m[0]];
-        let source = if folders[p.source].len() > 1 && !p.folder.is_empty() { format!("{}/{}", p.folder, p.source) } else { p.source.into() };
+        let source = &sources[m[0]];
         let name = if p.unit.is_empty() {
             let (start, end) = m.iter().fold((u64::MAX, 0), |s, &i| (s.0.min(all[i].start), s.1.max(all[i].end)));
             format!("{source}, characters {} to {end}", start + 1)
