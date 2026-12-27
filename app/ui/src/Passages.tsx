@@ -202,7 +202,7 @@ export function PassageResults({ outcome, positions: { settings }, stale, thresh
       await navigator.clipboard.writeText(`${outcome.paragraph.Ok}\n\n${outcome.reference}`);
       setSaid('Copied.');
     } catch {
-      setSaid('It could not be copied. Select the text and press Ctrl+C.');
+      setSaid('It could not be copied. Select the text and copy it.');
     }
   };
   return (

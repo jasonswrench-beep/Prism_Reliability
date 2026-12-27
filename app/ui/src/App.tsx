@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open as chooseFile, save as chooseWhere } from '@tauri-apps/plugin-dialog';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -162,12 +163,14 @@ export function App() {
   }, [settle]);
 
   useEffect(() => {
-    invoke<string | null>('started_with').then((p) => {
-      if (p) openPath(p);
-    });
+    const take = () => void invoke<string | null>('waiting').then((p) => p && openPath(p));
+    // Listening first, so a file that arrives in between is not missed.
+    const stop = listen('file-waiting', take);
+    void stop.then(take);
     invoke<Opened | null>('received')
       .then((f) => f && show(f))
       .catch((e) => setError(String(e)));
+    return () => void stop.then((f) => f());
   }, [openPath, show]);
 
   const saveProject = useCallback(

@@ -29,6 +29,8 @@ struct App {
     project: Mutex<Project>,
     /// The list of units the planner draws a sample from, and where it came from.
     list: Mutex<Option<(String, Table)>>,
+    /// A file named when the program was started, or opened from the Mac's Finder, until the window takes it.
+    waiting: Mutex<Option<String>>,
 }
 
 const PREVIEW_ROWS: usize = 8;
@@ -189,10 +191,39 @@ fn open_file(path: String, sheet: Option<String>, app: State<'_, App>) -> Result
     Ok(opened)
 }
 
-/// The file named when the program was started.
+/// The file waiting to be opened. The window asks when it starts and whenever it hears `file-waiting`.
 #[tauri::command]
+fn waiting(app: State<'_, App>) -> Option<String> {
+    held(&app.waiting).take()
+}
+
+/// The file named when the program was started.
 fn started_with() -> Option<String> {
     std::env::args_os().nth(1).map(|a| a.to_string_lossy().to_string()).filter(|a| !a.starts_with('-'))
+}
+
+/// The Mac's menu bar. Tauri's own Quit ends the program at once, so this one closes the window, which asks first about work
+/// that is not saved.
+#[cfg(target_os = "macos")]
+fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+    let quit = MenuItemBuilder::with_id("quit", "Quit Prism Reliability").accelerator("Cmd+Q").build(app)?;
+    let own = SubmenuBuilder::new(app, "Prism Reliability").about(None).separator().services().separator().hide().hide_others().show_all().separator().item(&quit).build()?;
+    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().fullscreen().separator().close_window().build()?;
+    MenuBuilder::new(app).items(&[&own, &edit, &window]).build()
+}
+
+/// A file opened from Finder, which a Mac sends as an event and not as an argument.
+#[cfg(target_os = "macos")]
+fn from_finder(app: &tauri::AppHandle, event: tauri::RunEvent) {
+    use tauri::Emitter;
+    if let tauri::RunEvent::Opened { urls } = event {
+        if let Some(path) = urls.iter().find_map(|u| u.to_file_path().ok()) {
+            *held(&app.state::<App>().waiting) = Some(path.to_string_lossy().to_string());
+            let _ = app.emit("file-waiting", ());
+        }
+    }
 }
 
 /// The argument that says the data comes on standard input.
@@ -594,17 +625,31 @@ fn save_sample(path: String, size: usize, seed: u64, app: State<'_, App>) -> Res
 }
 
 fn main() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(mac_menu).on_menu_event(|app, e| {
+        if e.id() == "quit" {
+            match app.get_webview_window("main") {
+                Some(w) => drop(w.close()),
+                None => app.exit(0),
+            }
+        }
+    });
+    builder
         .plugin(tauri_plugin_dialog::init())
-        .manage(App::default())
+        .manage(App { waiting: Mutex::new(started_with()), ..App::default() })
         .setup(|app| {
             // Without it, the other tools still look where the installer puts the program.
             let _ = leave_word(app);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_file, started_with, received, found, run, follow, passages_found, run_passages, keep_passages, open_passages, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
-        .run(tauri::generate_context!())
-        .expect("the window could not be opened");
+        .invoke_handler(tauri::generate_handler![open_file, waiting, received, found, run, follow, passages_found, run_passages, keep_passages, open_passages, save_resolved, project, keep_round, change_project, open_round, open_project, save_project, preview_report, save_report, units_needed, open_list, save_sample])
+        .build(tauri::generate_context!())
+        .expect("the window could not be opened")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            from_finder(_app, _event);
+        });
 }
 
 #[cfg(test)]

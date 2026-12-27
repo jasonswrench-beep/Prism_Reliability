@@ -41,6 +41,7 @@
       "../../Typst-NOTICE.txt": "Typst-NOTICE.txt",
       "../ui/src/assets/fonts/Inter-OFL.txt": "Inter-OFL.txt"
     },
+    "macOS": { "minimumSystemVersion": "13.0" },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper" },
       "nsis": {

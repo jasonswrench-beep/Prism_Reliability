@@ -456,7 +456,7 @@ function WriteUp({ outcome, lead, described, onChange }: Props) {
       await navigator.clipboard.writeText(reference ? `${result.Ok}\n\n${reference}` : result.Ok);
       setSaid('Copied.');
     } catch {
-      setSaid('It could not be copied. Select the text and press Ctrl+C.');
+      setSaid('It could not be copied. Select the text and copy it.');
     }
   };
   return (
