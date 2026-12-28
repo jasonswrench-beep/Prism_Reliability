@@ -24,6 +24,8 @@ pub use prism_reliability_import as data;
 pub const FORMAT: u32 = 1;
 /// The version of a project that also holds checks of passages, which version 0.1.0 would drop.
 const WITH_PASSAGES: u32 = 2;
+/// The version of a project with a round that joins codes spelled with other capitals, which version 0.2.0 would keep apart.
+const WITH_JOINED: u32 = 3;
 /// What marks a file as a project.
 const KIND: &str = "prism-reliability-project";
 /// The ending of a project file.
@@ -50,7 +52,8 @@ impl Source {
             Source::Table { table, .. } => import::request(table, m),
             // A request brings its own columns, so only the level, categories, code and settings apply to it.
             Source::Request { request: r, .. } => {
-                Ok(Request { measurement: m.measurement, categories: m.categories.clone().or_else(|| r.categories.clone()), code: m.several.as_ref().and_then(|s| s.code.clone()), settings: m.settings.clone(), ..r.clone() })
+                let r = Request { measurement: m.measurement, categories: m.categories.clone().or_else(|| r.categories.clone()), code: m.several.as_ref().and_then(|s| s.code.clone()), settings: m.settings.clone(), ..r.clone() };
+                Ok(if m.any_case { import::joined(r) } else { r })
             }
         }
     }
@@ -219,8 +222,8 @@ impl Project {
         if mark.kind != KIND {
             return Err("This is not a Prism Reliability project.".into());
         }
-        if !(FORMAT..=WITH_PASSAGES).contains(&mark.format) {
-            return Err(format!("This project is in format {}, and this version reads up to format {WITH_PASSAGES}. A newer version of Prism Reliability may have saved it.", mark.format));
+        if !(FORMAT..=WITH_JOINED).contains(&mark.format) {
+            return Err(format!("This project is in format {}, and this version reads up to format {WITH_JOINED}. A newer version of Prism Reliability may have saved it.", mark.format));
         }
         let p: Project = serde_json::from_slice(bytes).map_err(|e| format!("This project is damaged and could not be read. ({e})"))?;
         p.rounds.iter().try_for_each(Round::check)?;
@@ -229,7 +232,8 @@ impl Project {
     }
 
     pub fn write(&self) -> Result<Vec<u8>, String> {
-        let format = if self.passages.is_empty() { FORMAT } else { WITH_PASSAGES };
+        let joins = self.rounds.iter().any(|r| r.mapping.any_case);
+        let format = if joins { WITH_JOINED } else if self.passages.is_empty() { FORMAT } else { WITH_PASSAGES };
         serde_json::to_vec(&Project { format, version: env!("CARGO_PKG_VERSION").into(), ..self.clone() }).map_err(|e| e.to_string())
     }
 }

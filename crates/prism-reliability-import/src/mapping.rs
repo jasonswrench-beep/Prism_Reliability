@@ -48,6 +48,9 @@ pub struct Mapping {
     /// Coders who are not compared, for the layouts where rows name the coder.
     #[serde(default)]
     pub leave_out: Vec<String>,
+    /// Codes that differ only in capital letters or spaces are the same code.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any_case: bool,
     /// Entries that mean "no rating", besides an empty cell.
     pub missing: Vec<String>,
     pub measurement: Measurement,
@@ -71,6 +74,7 @@ pub fn suggest(t: &Table) -> Mapping {
             reason: None,
             several: None,
             leave_out: prismqda::left_out(t),
+            any_case: false,
             missing: Vec::new(),
             measurement: Measurement::Nominal,
             categories: None,
@@ -119,7 +123,7 @@ pub fn suggest(t: &Table) -> Mapping {
     let found: HashSet<&str> = ratings.iter().flat_map(|&j| filled(j)).filter(|c| !missing.iter().any(|m| m == c)).collect();
     // Many different numbers are measurements. A few could be categories or a scale, which only the user knows.
     let measurement = if found.len() > 10 && found.iter().all(|c| c.parse::<f64>().is_ok_and(f64::is_finite)) { Measurement::Interval } else { Measurement::Nominal };
-    Mapping { layout, unit, text, agreed, reason, several, leave_out: Vec::new(), missing, measurement, categories: None, settings: Settings::default() }
+    Mapping { layout, unit, text, agreed, reason, several, leave_out: Vec::new(), any_case: false, missing, measurement, categories: None, settings: Settings::default() }
 }
 
 fn check(t: &Table, m: &Mapping) -> Result<(), String> {
@@ -218,7 +222,44 @@ pub fn request(t: &Table, m: &Mapping) -> Result<Request, String> {
         }
         Layout::PrismQda { .. } => unreachable!("read as rows above"),
     };
-    Ok(Request { format: FORMAT, sent_by: None, measurement: m.measurement, coders, models: Vec::new(), categories: m.categories.clone(), code: m.several.as_ref().and_then(|s| s.code.clone()), units, settings: m.settings.clone() })
+    let r = Request { format: FORMAT, sent_by: None, measurement: m.measurement, coders, models: Vec::new(), categories: m.categories.clone(), code: m.several.as_ref().and_then(|s| s.code.clone()), units, settings: m.settings.clone() };
+    Ok(if m.any_case { joined(r) } else { r })
+}
+
+/// The request with codes that differ only in capital letters or spaces made one, under the spelling used most often.
+pub fn joined(mut r: Request) -> Request {
+    let plain = |c: &str| c.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut spelled: Vec<(String, usize)> = Vec::new();
+    let mut at: HashMap<String, usize> = HashMap::new();
+    for c in r.units.iter().flat_map(|u| u.ratings.iter().flatten()).flat_map(Rating::codes) {
+        let i = *at.entry(c.clone()).or_insert_with(|| {
+            spelled.push((c, 0));
+            spelled.len() - 1
+        });
+        spelled[i].1 += 1;
+    }
+    let mut most: HashMap<String, (String, usize)> = HashMap::new();
+    for (c, n) in spelled {
+        let best = most.entry(plain(&c)).or_insert_with(|| (c.clone(), n));
+        if n > best.1 {
+            *best = (c, n);
+        }
+    }
+    let one = |c: &String| most.get(&plain(c)).map_or_else(|| c.clone(), |b| b.0.clone());
+    let each = |codes: &[String]| {
+        let mut seen = HashSet::new();
+        codes.iter().map(one).filter(|c| seen.insert(c.clone())).collect::<Vec<_>>()
+    };
+    for x in r.units.iter_mut().flat_map(|u| u.ratings.iter_mut().flatten()) {
+        match x {
+            Rating::Label(c) => *c = one(c),
+            Rating::Set(codes) => *codes = each(codes),
+            Rating::Number(_) => {}
+        }
+    }
+    r.categories = r.categories.map(|c| each(&c));
+    r.code = r.code.as_ref().map(one);
+    r
 }
 
 /// The different codes in the data, for the user to put in order or pick from.

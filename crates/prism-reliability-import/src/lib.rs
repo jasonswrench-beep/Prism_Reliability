@@ -11,7 +11,7 @@ mod prismqda;
 mod resolved;
 mod table;
 
-pub use mapping::{categories, coders, request, suggest, Layout, Mapping, Several};
+pub use mapping::{categories, coders, joined, request, suggest, Layout, Mapping, Several};
 pub use positions::{coders as passage_coders, documents, request as passage_request, suggest as suggest_positions, Columns, Positions};
 pub use prismqda::{is_export as is_prismqda, models};
 pub use resolved::{resolutions, resolved, Resolution, AGREED, REASON};

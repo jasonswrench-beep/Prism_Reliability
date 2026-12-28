@@ -253,7 +253,7 @@ fn leave_word(app: &tauri::App) -> std::io::Result<()> {
 fn found(ask: Ask, app: State<'_, App>) -> Result<Found, String> {
     match held(&app.open).as_ref().ok_or(NOTHING)? {
         Source::Table { table: t, .. } => Ok(Found { categories: import::categories(t, &ask.mapping), coders: import::coders(t, &ask.mapping) }),
-        Source::Request { request: r, .. } => Ok(Found { categories: Ok(core::categories(r)), coders: Vec::new() }),
+        Source::Request { request: r, .. } => Ok(Found { categories: Ok(core::categories(&if ask.mapping.any_case { import::joined(r.clone()) } else { r.clone() })), coders: Vec::new() }),
     }
 }
 

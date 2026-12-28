@@ -12,7 +12,7 @@ import { columnsFrom, rolesOf } from './roles';
 import { Ask, RoundDetails, Rounds } from './Rounds';
 import { Setup, type Choices } from './Setup';
 import type { Coefficient, Details, Found, Keep, KeepPassages, Mapping, Opened, OpenedPassages, OpenedRound, Outcome, PassageOutcome, Positions, ProjectView, Resolution } from './types';
-import { asFileName, leading, sharesIn, today } from './words';
+import { asFileName, leading, orderUnchecked, sharesIn, today } from './words';
 
 const DEFAULTS = { confidence: 0.95, replications: 10000, seed: 20261226, high_agreement: 0.8, low_coefficient: 0.6 };
 
@@ -23,7 +23,7 @@ function mappingFrom(c: Choices, file: Opened): Mapping | string {
   if (Number.isNaN(c.settings.minimum)) return 'Type a minimum above 0 and below 1, or leave it empty.';
   const missing = c.missing.split(',').map((m) => m.trim()).filter(Boolean);
   const several = c.level === 'nominal' ? c.several : null;
-  return { ...columns, several, leave_out: c.leaveOut, missing, measurement: c.level, categories: !several && (c.level === 'ordinal' || c.level === 'nominal') ? c.categories : null, settings: c.settings };
+  return { ...columns, several, leave_out: c.leaveOut, any_case: c.anyCase, missing, measurement: c.level, categories: !several && (c.level === 'ordinal' || c.level === 'nominal') ? c.categories : null, settings: c.settings };
 }
 
 /** The setup's choices for a file read this way. */
@@ -35,6 +35,8 @@ function choicesFrom(f: Opened, m: Mapping, lead: Coefficient, described: boolea
     overlapping: m.layout.kind === 'prism_qda' && m.layout.overlapping,
     several: m.several,
     leaveOut: m.leave_out,
+    anyCase: m.any_case ?? false,
+    orderChecked: m.measurement === 'ordinal' && m.categories !== null,
     shape: m.layout.kind,
     roles: f.kind === 'table' ? rolesOf(m, f.columns.length) : [],
     missing: m.missing.join(', '),
@@ -211,9 +213,10 @@ export function App() {
 
   const mapping = file && choices ? mappingFrom(choices, file) : null;
   const key = JSON.stringify(mapping);
+  const problem = typeof mapping === 'string' ? mapping : choices && orderUnchecked(choices) ? 'Check the order of the categories, then tick "This order is right".' : null;
 
   const calculate = async () => {
-    if (!mapping || typeof mapping === 'string') return;
+    if (!mapping || typeof mapping === 'string' || problem) return;
     setBusy(true);
     setError(null);
     try {
@@ -354,7 +357,7 @@ export function App() {
   // again when a choice that can change them does.
   const scaleKey =
     mapping && typeof mapping !== 'string'
-      ? JSON.stringify([mapping.layout, mapping.unit, mapping.missing, mapping.leave_out, mapping.several?.separator, choices?.level === 'ordinal' || choices?.level === 'nominal'])
+      ? JSON.stringify([mapping.layout, mapping.unit, mapping.missing, mapping.leave_out, mapping.any_case, mapping.several?.separator, choices?.level === 'ordinal' || choices?.level === 'nominal'])
       : null;
   useEffect(() => {
     if (!scaleKey || !mapping || typeof mapping === 'string') return;
@@ -373,7 +376,8 @@ export function App() {
         setChoices((c) => {
           if (!c?.categories) return c && { ...c, found, categories: found };
           const kept = c.categories.filter((x) => found.includes(x) || !c.found?.includes(x));
-          return { ...c, found, categories: [...kept, ...found.filter((f) => !kept.includes(f))] };
+          const fresh = found.filter((f) => !kept.includes(f));
+          return { ...c, found, categories: [...kept, ...fresh], orderChecked: c.orderChecked && fresh.length === 0 };
         });
       })
       .catch((e) => current && setError(String(e)));
@@ -497,7 +501,7 @@ export function App() {
             top={top}
             file={file}
             choices={choices}
-            problem={typeof mapping === 'string' ? mapping : null}
+            problem={problem}
             busy={busy}
             onChange={(change) => setChoices((c) => c && { ...c, ...change })}
             onSheet={(s) => file.kind === 'table' && settle('codes', () => void load(file.path, s))}

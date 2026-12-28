@@ -272,3 +272,20 @@ fn prismqda_passages_keep_their_places() {
     let d = &x.differences[0];
     assert_eq!((x.differences.len(), d.start, d.end, words(&r.documents[0], d.start, d.end).as_deref()), (1, 0.0, 4.0, Some("The ")));
 }
+
+#[test]
+fn codes_that_look_alike_can_be_joined() {
+    let t = csv("ID,A,B\n1,Cost,cost\n2,Cost,Cost\n3,Time,time \n4,Extra  help,extra help\n5,Extra help,Time\n");
+    let apart = suggest(&t);
+    assert_eq!(categories(&t, &apart).unwrap().len(), 7);
+    let one = Mapping { any_case: true, categories: Some(vec!["cost".into(), "Cost".into(), "Unused".into(), "Time".into(), "extra help".into()]), ..apart.clone() };
+    let r = request(&t, &one).unwrap();
+    assert_eq!(categories(&t, &one).unwrap(), ["Cost", "Extra help", "Time"].map(String::from).map(|c| if c == "Extra help" { "Extra  help".into() } else { c }));
+    assert_eq!(r.categories.unwrap(), ["Cost", "Unused", "Time", "Extra  help"]);
+    assert!(alpha(&t, &one) > alpha(&t, &apart));
+    // Two spellings on one unit are one code, and the code picked to compare follows the spelling that stands for it.
+    let t = csv("ID,A,B\n1,Cost; cost,Cost\n2,Time,Time; Cost\n");
+    let m = Mapping { any_case: true, several: Some(Several { separator: ";".into(), code: Some("cost".into()) }), ..suggest(&t) };
+    let r = request(&t, &m).unwrap();
+    assert_eq!((r.units[0].ratings[0].clone(), r.code.as_deref()), (Some(Rating::Set(vec!["Cost".into()])), Some("Cost")));
+}

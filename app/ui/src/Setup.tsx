@@ -4,7 +4,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { NumberBox } from './Rounds';
 import { assign, ROLES, type Role, type Shape } from './roles';
 import type { Coefficient, Measurement, Opened, OpenedTable, Settings, Several } from './types';
-import { LEVELS, plural } from './words';
+import { LEVELS, lookAlikes, orderUnchecked, plural } from './words';
 
 export interface Choices {
   shape: Shape;
@@ -15,6 +15,8 @@ export interface Choices {
   /** The coders that rows name, and those of them not compared. */
   coders: string[];
   leaveOut: string[];
+  /** Codes that differ only in capital letters or spaces are the same code. */
+  anyCase: boolean;
   /** Missing codes as typed, separated by commas. */
   missing: string;
   level: Measurement;
@@ -22,6 +24,8 @@ export interface Choices {
   categories: string[] | null;
   /** The categories in the data. Any other in `categories` was added by the user. */
   found?: string[];
+  /** Whether the user said that an ordinal scale is in the right order. */
+  orderChecked: boolean;
   settings: Settings;
   /** The coefficient that leads the results and the write-up. */
   lead: Coefficient;
@@ -145,7 +149,8 @@ export function Setup({ file, top, choices: c, problem, busy, onChange, onSheet,
           ))}
         </fieldset>
         {c.level === 'nominal' && (file.kind === 'table' || file.several) && <SeveralCodes choices={c} fixed={file.kind === 'request'} onChange={onChange} />}
-        {(c.level === 'ordinal' || (c.level === 'nominal' && !c.several)) && c.categories && <Scale key={c.level} ordered={c.level === 'ordinal'} categories={c.categories} found={c.found ?? c.categories} onChange={(categories) => onChange({ categories })} />}
+        {(c.level === 'nominal' || c.level === 'ordinal') && <Alike codes={c.found ?? []} joined={c.anyCase} onChange={(anyCase) => onChange({ anyCase })} />}
+        {(c.level === 'ordinal' || (c.level === 'nominal' && !c.several)) && c.categories && <Scale key={c.level} ordered={c.level === 'ordinal'} categories={c.categories} found={c.found ?? c.categories} checked={c.level === 'ordinal' && c.categories.length > 2 && (c.orderChecked || orderUnchecked(c)) ? c.orderChecked : null} onCheck={(orderChecked) => onChange({ orderChecked })} onChange={(categories) => onChange({ categories })} />}
         <Precision settings={c.settings} of="units" onChange={(settings) => onChange({ settings })} />
       </div>
       <div className="go">
@@ -262,8 +267,31 @@ export function Radio({ name, checked, label, hint, onPick }: { name: string; ch
   );
 }
 
+/** Codes that look the same but for capital letters or spaces, and whether they are one code. */
+function Alike({ codes, joined, onChange }: { codes: string[]; joined: boolean; onChange: (joined: boolean) => void }) {
+  const groups = lookAlikes(codes);
+  if (!joined && groups.length === 0) return null;
+  return (
+    <fieldset>
+      <legend>Codes that look alike</legend>
+      {!joined && (
+        <p className="note">
+          {groups.map((g) => g.map((c) => `"${c}"`).join(' and ')).join('; ')} count as different codes, which lowers agreement.
+        </p>
+      )}
+      <label className="check">
+        <input type="checkbox" checked={joined} onChange={(e) => onChange(e.target.checked)} />
+        <span>
+          Ignore capital letters and extra spaces
+          <span className="hint">The spelling used most often stands for all of them. Your file is not changed.</span>
+        </span>
+      </label>
+    </fieldset>
+  );
+}
+
 /** The categories. An ordinal scale is put in order with buttons, so it works by keyboard. */
-function Scale({ ordered, categories, found, onChange }: { ordered: boolean; categories: string[]; found: string[]; onChange: (c: string[]) => void }) {
+function Scale({ ordered, categories, found, checked, onCheck, onChange }: { ordered: boolean; categories: string[]; found: string[]; /** Whether the user said the order is right. Null when it needs no check. */ checked: boolean | null; onCheck: (checked: boolean) => void; onChange: (c: string[]) => void }) {
   const [added, setAdded] = useState('');
   const [said, setSaid] = useState('');
   const move = (i: number, by: number) => {
@@ -276,6 +304,7 @@ function Scale({ ordered, categories, found, onChange }: { ordered: boolean; cat
     const name = added.trim();
     if (!name || categories.includes(name)) return;
     onChange([...categories, name]);
+    if (ordered) onCheck(false);
     setSaid(`${name} added at the end.`);
     setAdded('');
   };
@@ -304,6 +333,15 @@ function Scale({ ordered, categories, found, onChange }: { ordered: boolean; cat
           </li>
         ))}
       </ol>
+      {checked !== null && (
+        <>
+          {!checked && <p className="note">The program cannot know the order of words, so they start in alphabetical order. A wrong order gives a wrong value.</p>}
+          <label className="check">
+            <input type="checkbox" checked={checked} onChange={(e) => onCheck(e.target.checked)} />
+            <span>This order is right</span>
+          </label>
+        </>
+      )}
       <div className="add">
         <input aria-label="A category nobody used" placeholder="A category nobody used" value={added} onChange={(e) => setAdded(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())} />
         <button type="button" className="btn" onClick={add}>

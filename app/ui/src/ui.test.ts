@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { problemWith } from './Passages';
 import { assign, columnsFrom, rolesOf } from './roles';
 import type { Mapping, Pair, Positions, Report } from './types';
-import { asFileName, commonest, leading, num, percent, sharesFrom, sharesIn, signed, today, unknown, weakest } from './words';
+import { asFileName, commonest, leading, lookAlikes, num, orderUnchecked, percent, sharesFrom, sharesIn, signed, today, unknown, weakest } from './words';
 
 const mapping = { layout: { kind: 'matrix', coders: [2, 3] }, unit: 0, text: 1, agreed: null, reason: null } as Mapping;
 
@@ -81,4 +81,18 @@ test('a suggested file name never leads to a folder', () => {
   assert.equal(asFileName('student comments', 'Data'), 'student comments');
   for (const name of ['\\\\host\\share\\x', '//host/share/x', 'C:\\x', '..\\..\\x', 'a\u0000b']) assert.doesNotMatch(asFileName(name, 'Data'), /[\\/:\u0000]/);
   assert.equal(asFileName('\\\\', 'Data'), 'Data');
+});
+
+test('codes that look alike are grouped', () => {
+  assert.deepEqual(lookAlikes(['Cost', 'cost', 'Time', 'Extra  help', 'extra help']), [['Cost', 'cost'], ['Extra  help', 'extra help']]);
+  assert.deepEqual(lookAlikes(['Cost', 'Costs']), []);
+});
+
+test('an ordinal scale of words waits until its order is checked', () => {
+  const scale = { level: 'ordinal', categories: ['High', 'Low', 'Medium'], orderChecked: false };
+  assert.ok(orderUnchecked(scale));
+  assert.ok(!orderUnchecked({ ...scale, orderChecked: true }));
+  assert.ok(!orderUnchecked({ ...scale, level: 'nominal' }));
+  assert.ok(!orderUnchecked({ ...scale, categories: ['1', '2', '10'] }));
+  assert.ok(!orderUnchecked({ ...scale, categories: ['High', 'Low'] }));
 });

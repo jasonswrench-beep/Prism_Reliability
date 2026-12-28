@@ -185,3 +185,21 @@ export const unknown = (typed: string, codes: string[]): string[] =>
 /** A name to suggest in a save window. Names can come from a project someone else made, and one written as a path would make
  *  the window open that folder, even one on another computer. */
 export const asFileName = (name: string, otherwise: string) => name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim() || otherwise;
+
+/** Codes that differ only in capital letters or spaces, in groups, such as Cost and cost. */
+export function lookAlikes(codes: string[]): string[][] {
+  const groups = new Map<string, string[]>();
+  for (const c of codes) {
+    const plain = c.trim().replace(/\s+/g, ' ').toLowerCase();
+    groups.set(plain, [...(groups.get(plain) ?? []), c]);
+  }
+  return [...groups.values()].filter((g) => g.length > 1);
+}
+
+/**
+ * Whether an ordinal scale is still in the order the program gave it, which the user has not said is right. Numbers are
+ * already in order, and with two categories the order changes nothing.
+ */
+export function orderUnchecked(c: { level: string; categories: string[] | null; orderChecked: boolean }): boolean {
+  return c.level === 'ordinal' && !c.orderChecked && (c.categories?.length ?? 0) > 2 && c.categories!.some((x) => !x.trim() || Number.isNaN(Number(x)));
+}

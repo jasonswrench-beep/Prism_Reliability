@@ -31,6 +31,8 @@ export interface Mapping {
   reason: number | null;
   several: Several | null;
   leave_out: string[];
+  /** Codes that differ only in capital letters or spaces are the same code. */
+  any_case?: boolean;
   missing: string[];
   measurement: Measurement;
   categories: string[] | null;

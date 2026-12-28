@@ -1,5 +1,14 @@
 # Changes
 
+## Next version
+
+- Ordered ratings made of words: the program asks you to check the order of the categories, and calculates once you say it
+  is right. Before, it used alphabetical order and did not say that this needed checking. Numbers need no check.
+- Codes that differ only in capital letters or extra spaces ("Cost" and "cost") are pointed out in the setup panel, and one
+  tick box counts them as the same code. Your file is not changed.
+- On the Rounds page, the buttons beside each round stay in view in a narrow window.
+- A project with a round that joins such codes opens in this version and later ones only.
+
 ## 0.2.0
 
 - Agreement on where coders start and stop a passage, for coders who marked their own passages in whole documents: on the

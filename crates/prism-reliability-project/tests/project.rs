@@ -45,8 +45,8 @@ fn damaged_and_foreign_files_are_refused() {
     assert!(Project::read(b"{\"format\":1}").unwrap_err().contains("not a Prism Reliability project"));
     assert!(Project::read(b"PK").is_err());
     let mut p = project();
-    p.format = 3;
-    assert!(Project::read(&serde_json::to_vec(&p).unwrap()).unwrap_err().contains("format 3"));
+    p.format = 4;
+    assert!(Project::read(&serde_json::to_vec(&p).unwrap()).unwrap_err().contains("format 4"));
     let damage = |f: fn(&mut Round)| {
         let mut p = project();
         f(&mut p.rounds[1]);
@@ -202,4 +202,19 @@ fn the_window_uses_the_same_names_for_passages() {
     for m in Measure::ALL {
         assert!(words.contains(&format!("name: '{}'", m.name())) && words.contains(&format!("symbol: '{}'", m.symbol())), "{}", m.name());
     }
+}
+
+#[test]
+fn a_round_that_joins_spellings_needs_this_version() {
+    let table = read("data.csv", b"ID,A,B\n1,Cost,cost\n2,Time,Time\n3,Cost,Time\n4,Time,Time\n", None).unwrap();
+    let mapping = Mapping { any_case: true, settings: Settings { replications: 0, ..Settings::default() }, ..suggest(&table) };
+    let source = Source::Table { name: "data.csv".into(), table };
+    let round = |m: Mapping| Round::new(Details::default(), source.clone(), m, Default::default(), Coefficient::KrippendorffAlpha, false).unwrap();
+    let saved = |m: Mapping| Project { rounds: vec![round(m)], ..Project::default() }.write().unwrap();
+    let back = Project::read(&saved(mapping.clone())).unwrap();
+    assert_eq!((back.format, back.rounds[0].mapping.any_case, back.rounds[0].report.disagreements.len()), (3, true, 1));
+    // Without it, a project is written as before, so version 0.2.0 still opens it.
+    let plain = saved(Mapping { any_case: false, ..mapping });
+    assert!(!String::from_utf8(plain.clone()).unwrap().contains("any_case"));
+    assert_eq!(Project::read(&plain).unwrap().format, 1);
 }
