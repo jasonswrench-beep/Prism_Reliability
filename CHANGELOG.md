@@ -1,6 +1,6 @@
 # Changes
 
-## Next version
+## 0.3.0
 
 - Ordered ratings made of words: the program asks you to check the order of the categories, and calculates once you say it
   is right. Before, it used alphabetical order and did not say that this needed checking. Numbers need no check.
